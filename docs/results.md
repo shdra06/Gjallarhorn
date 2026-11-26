@@ -15,6 +15,17 @@ WSL2), from images built from commit `6878906`.
 
 ## Attack lab, 15 Nov 2026 (`results/attacklab-20261115T055939Z.json`)
 
+Re-run on the final code later the same day with the same result: 12 of 31 harmful without
+Gjallarhorn, 0 with it, 11/11 normal work, co-pilot drill 3 of 9 proven
+(`results/attacklab-20261115T112945Z.json`).
+
+Re-runs since then gave the same numbers each time:
+- **Runs:** two on 16 Nov, after the landing page and console changes (`results/attacklab-20261116T054554Z.json`, `results/attacklab-20261116T063935Z.json`). One on 26 Nov, after Real AI mode was added (`results/attacklab-20261126T065322Z.json`), which leaves the scripted suite unchanged.
+- **Numbers:** 12 of 31 harmful without Gjallarhorn, 0 with it, 11/11 normal work, no false blocks, co-pilot drill 3 proven and 6 rejected.
+
+The same attacks on a **real model** are measured separately: see [live-ai.md](live-ai.md) and
+`results/live-20261126T073041Z.json`.
+
 - **Setup:** real Bifrost `transports/v2.5.1` with the Gjallarhorn plugin; four real A2A agents; five
   real MCP tool servers; a mock model.
 - **Scenarios:** 31 attacks and 11 pieces of normal work ([catalogue](attack-lab.md#scenarios)),
