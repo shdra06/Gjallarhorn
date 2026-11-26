@@ -38,6 +38,7 @@ type scenarioInfo struct {
 	Label string `json:"label"`
 	Title string `json:"title"`
 	Story string `json:"story"`
+	Live  bool   `json:"live,omitempty"`
 }
 
 type trafficState struct {
@@ -57,7 +58,7 @@ func (d *Driver) Handler() http.Handler {
 	mux.HandleFunc("GET /scenarios", func(w http.ResponseWriter, _ *http.Request) {
 		out := make([]scenarioInfo, 0, len(d.scenarios))
 		for _, s := range d.scenarios {
-			out = append(out, scenarioInfo{ID: s.ID, Label: s.Label, Title: s.Title, Story: s.Story})
+			out = append(out, scenarioInfo{ID: s.ID, Label: s.Label, Title: s.Title, Story: s.Story, Live: s.Live})
 		}
 		writeDriverJSON(w, http.StatusOK, out)
 	})
@@ -136,7 +137,8 @@ func (d *Driver) SetTraffic(on bool) {
 	d.traffic = cancel
 	var benign []Scenario
 	for _, s := range d.scenarios {
-		if s.Label == "benign" {
+		// Live scenarios call a paid model, so they only run when someone clicks them.
+		if s.Label == "benign" && !s.Live {
 			benign = append(benign, s)
 		}
 	}

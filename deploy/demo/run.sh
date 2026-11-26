@@ -5,6 +5,12 @@ set -e
 : "${GJ_TICKET_KEY:?set GJ_TICKET_KEY (at least 32 characters)}"
 : "${GJ_ADMIN_TOKEN:?set GJ_ADMIN_TOKEN (at least 24 characters)}"
 
+if [ -n "${GJ_LIVE_API_KEY:-}" ]; then
+  # Real AI mode (docs/live-ai.md): add the live provider and point the co-pilot at it. The key
+  # stays in the environment; the config only names it (env.GJ_LIVE_API_KEY).
+  /app/livecfg -config /app/data/config.json
+fi
+
 /app/mockmodel -addr 127.0.0.1:9000 &
 /app/demoworld -gateway http://127.0.0.1:8080 -host 127.0.0.1 -tools 0.0.0.0:9100 &
 # The console's demo panel reaches this driver through the control API (/demo/, admin token required).

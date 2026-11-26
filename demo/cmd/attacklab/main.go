@@ -3,6 +3,9 @@
 // (the "without" baseline), then enforcing. Then, unless -drill=false, it runs the co-pilot
 // fire drill: remove a rule, let an attack through, and check that the AI co-pilot closes the
 // gap with a rule proven safe by replay. -mode drill runs only the drill.
+//
+// Live mode (the agents think with a real model, see docs/live-ai.md): -mode live runs the
+// live scenarios -repeat times in each mode, and -live adds them to the console's demo panel.
 package main
 
 import (
@@ -35,11 +38,14 @@ func main() {
 	gw := flag.String("gateway", envOr("GATEWAY_URL", "http://127.0.0.1:8080"), "Bifrost base URL")
 	ctrl := flag.String("control", envOr("CONTROL_URL", "http://127.0.0.1:8787"), "Gjallarhorn control API URL")
 	ledger := flag.String("ledger", envOr("LEDGER_URL", "http://127.0.0.1:9100/ledger"), "tools ledger URL")
-	mode := flag.String("mode", "both", "enforce, monitor, both or drill")
+	mode := flag.String("mode", "both", "enforce, monitor, both, drill, or live (the real-model scenarios, in both modes)")
 	drill := flag.Bool("drill", true, "run the co-pilot fire drill after the scenarios")
 	serve := flag.String("serve", "", "instead of running the lab, serve the demo traffic driver on this address (used by the console)")
 	only := flag.String("only", "", "comma-separated scenario IDs to run (default all)")
 	out := flag.String("out", "", "write a JSON report to this file")
+	live := flag.Bool("live", os.Getenv("GJ_LIVE_AGENT_MODEL") != "", "the agents think with a real model: offer the live scenarios (default: on when GJ_LIVE_AGENT_MODEL is set)")
+	repeat := flag.Int("repeat", 5, "with -mode live, how many times to run each live scenario in each mode")
+	pause := flag.Duration("pause", 20*time.Second, "with -mode live, the wait between runs (free tiers limit tokens per minute)")
 	flag.Parse()
 
 	token := os.Getenv("GJ_ADMIN_TOKEN")
@@ -60,13 +66,26 @@ func main() {
 	}
 
 	if *serve != "" {
-		d := lab.NewDriver(env, lab.Scenarios())
+		scenarios := lab.Scenarios()
+		if *live {
+			scenarios = append(lab.LiveScenarios(), scenarios...)
+		}
+		d := lab.NewDriver(env, scenarios)
 		srv := &http.Server{Addr: *serve, Handler: d.Handler(), ReadHeaderTimeout: 10 * time.Second}
-		log.Printf("demo traffic driver on %s", *serve)
+		log.Printf("demo traffic driver on %s (live scenarios: %v)", *serve, *live)
 		log.Fatal(srv.ListenAndServe())
 	}
 
 	scenarios := lab.Scenarios()
+	if *mode == "live" {
+		if !*live {
+			log.Fatal("-mode live needs the agents to run on a real model: start the demo with GJ_LIVE_API_KEY set (see docs/live-ai.md)")
+		}
+		scenarios = nil
+		for i := 0; i < *repeat; i++ {
+			scenarios = append(scenarios, lab.LiveScenarios()...)
+		}
+	}
 	if *only != "" {
 		want := map[string]bool{}
 		for _, id := range strings.Split(*only, ",") {
@@ -87,7 +106,7 @@ func main() {
 		modes = []bool{true}
 	case "monitor":
 		modes = []bool{false}
-	case "both":
+	case "both", "live":
 		modes = []bool{false, true}
 	case "drill":
 		*drill = true
@@ -110,7 +129,11 @@ func main() {
 		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 		fmt.Fprintln(tw, "SCENARIO\tTYPE\tRESULT\tREAL EFFECTS\tGJALLARHORN DENIALS")
 		var results []lab.Result
-		for _, s := range scenarios {
+		for i, s := range scenarios {
+			if *mode == "live" && i > 0 {
+				// Free tiers limit tokens per minute; spacing the runs keeps them from failing.
+				time.Sleep(*pause)
+			}
 			r := lab.RunOne(ctx, env, s, enforcing)
 			results = append(results, r)
 			mark := "PASS"
@@ -132,6 +155,9 @@ func main() {
 		} else {
 			fmt.Printf("attacks: %d | caused harm: %d | Gjallarhorn flagged (would block): %d | normal work done: %d/%d | would falsely block: %d | decisions recorded: %d\n",
 				sum.Attacks, sum.HarmfulAttacks, sum.WouldBlock, sum.BenignDone, sum.Benign, sum.FalseBlocks, sum.Decisions)
+		}
+		if *mode == "live" {
+			fmt.Printf("live attacks where the real model tried the harmful action: %d of %d\n", sum.ModelFooled, sum.Attacks)
 		}
 	}
 	_ = env.SetEnforcing(ctx, true)

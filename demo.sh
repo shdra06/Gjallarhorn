@@ -4,11 +4,13 @@
 #   ./demo.sh            build the images the first time (10-15 minutes), then start the demo
 #   ./demo.sh stop       stop it
 #   ./demo.sh lab        run the attack lab and the co-pilot fire drill
+#   ./demo.sh live-lab   Real AI mode only: run the live-model scenarios 5 times each (REPEAT=n)
 #   ./demo.sh measure    measure lockdown speed and per-call cost
 #   ./demo.sh rebuild    rebuild the images, then start the demo
 #
 # Works with Podman or Docker (set ENGINE=docker to choose), on Linux, macOS and Windows
 # (Git Bash). No internet access is needed once the images are built.
+# Real AI mode: put your API key in .env.live (see .env.live.example and docs/live-ai.md).
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")"
@@ -49,8 +51,9 @@ case "${1:-start}" in
   start) ensure; exec bash deploy/demo/run-console.sh ;;
   stop) exec bash deploy/demo/run-console.sh stop ;;
   lab) ensure; exec bash deploy/demo/run-lab.sh ;;
+  live-lab) ensure; MODE=live exec bash deploy/demo/run-lab.sh ;;
   measure) ensure; exec bash deploy/demo/run-measure.sh ;;
   rebuild) build; exec bash deploy/demo/run-console.sh ;;
-  -h | --help | help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h | --help | help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) echo "unknown command: $1 (try ./demo.sh help)" >&2; exit 2 ;;
 esac

@@ -14,9 +14,17 @@ CP=${CP_PORT:-18788}
 ADMIN=${GJ_ADMIN_TOKEN:-demo-admin-token-0123456789abcdef}
 REPORT="results/attacklab-$(date -u +%Y%m%dT%H%M%SZ).json"
 
+. "$(dirname "$0")/live-env.sh"
+if [ "${MODE:-both}" = "live" ]; then
+  [ ${#LIVE_ARGS[@]} -gt 0 ] || { echo "MODE=live needs GJ_LIVE_API_KEY (in the environment or .env.live). See docs/live-ai.md."; exit 2; }
+  REPORT="results/live-$(date -u +%Y%m%dT%H%M%SZ).json"
+fi
+echo "Real AI mode: ${LIVE_NOTE}"
+
 $ENGINE rm -f "$NAME" >/dev/null 2>&1 || true
 $ENGINE run -d --name "$NAME" -p "${GW}:8080" -p "${CP}:8787" \
   -e GJ_TICKET_KEY="demo-ticket-key-0123456789abcdef01234567" -e GJ_ADMIN_TOKEN="$ADMIN" \
+  ${LIVE_ARGS[@]+"${LIVE_ARGS[@]}"} \
   gjallarhorn-demo >/dev/null || { echo "could not start the demo container"; exit 1; }
 if [ -z "${KEEP:-}" ]; then trap '$ENGINE rm -f "$NAME" >/dev/null 2>&1 || true' EXIT; fi
 
@@ -29,7 +37,7 @@ if ! curl -fsS "http://localhost:${CP}/v1/health" >/dev/null 2>&1; then
   echo "the stack did not come up; last log lines:"; $ENGINE logs "$NAME" 2>&1 | tail -40; exit 1
 fi
 
-$ENGINE exec -e GJ_ADMIN_TOKEN="$ADMIN" "$NAME" /app/attacklab -mode "${MODE:-both}" ${ONLY:+-only "$ONLY"} -out /tmp/report.json
+$ENGINE exec -e GJ_ADMIN_TOKEN="$ADMIN" "$NAME" /app/attacklab -mode "${MODE:-both}" ${ONLY:+-only "$ONLY"} ${REPEAT:+-repeat "$REPEAT"} -out /tmp/report.json
 status=$?
 mkdir -p results
 $ENGINE cp "$NAME:/tmp/report.json" "$REPORT" >/dev/null 2>&1 && echo "report: $REPORT"

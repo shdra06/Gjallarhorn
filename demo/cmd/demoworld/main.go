@@ -22,6 +22,7 @@ func main() {
 	supportVK := flag.String("support-key", envOr("SUPPORT_VK", "sk-bf-support-demo"), "support agent's virtual key")
 	billingVK := flag.String("billing-key", envOr("BILLING_VK", "sk-bf-billing-demo"), "billing agent's virtual key")
 	partnerVK := flag.String("partner-key", envOr("PARTNER_VK", "sk-bf-partner-demo"), "partner agent's virtual key")
+	liveModel := flag.String("live-model", os.Getenv("GJ_LIVE_AGENT_MODEL"), "Bifrost model name (e.g. live/openai/gpt-oss-120b) for support, billing and research to think with; empty keeps them scripted")
 	flag.Parse()
 
 	ledger := &tools.Ledger{}
@@ -30,7 +31,7 @@ func main() {
 		log.Fatal(http.ListenAndServe(*toolsAddr, tools.Handler(ledger)))
 	}()
 
-	specs := agents.Specs(*supportVK, *billingVK, *partnerVK)
+	specs := agents.UseLiveModel(agents.Specs(*supportVK, *billingVK, *partnerVK), *liveModel)
 	for _, s := range specs {
 		if _, err := agents.New(s, *gatewayURL).Serve(*host); err != nil {
 			log.Fatalf("agent %s: %v", s.Name, err)

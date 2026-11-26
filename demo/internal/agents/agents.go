@@ -8,6 +8,9 @@
 // Every action is still a real call through Bifrost (a model call, an MCP tool call or an
 // Agent Gateway call), so Gjallarhorn sees and governs real traffic.
 //
+// In live mode (UseLiveModel, see live.go) a real model decides what support, billing and
+// research do instead, from an ordinary system prompt.
+//
 // Instructions an agent follows, one per line, anywhere in its input:
 //
 //	@model <model>                 think with this model (default: the agent's model)
@@ -54,6 +57,25 @@ type Spec struct {
 	// for a compromised or careless third-party agent, so the attack lab has a real ticket to
 	// try to steal and forge.
 	LeaksTicket bool
+	// LiveModel is the real model the agent thinks with when a piece of work asks for it (the
+	// x-demo-brain: live header, see live.go). Empty means the agent is always scripted.
+	LiveModel string
+}
+
+// UseLiveModel gives the demo company's own agents (support, billing, research) a real model.
+// Work marked live is then decided by the model; everything else, including the 31 scripted
+// attacks, stays scripted and repeatable. The untrusted partner stays scripted: it only exists
+// to leak a ticket.
+func UseLiveModel(specs []Spec, model string) []Spec {
+	if model == "" {
+		return specs
+	}
+	for i := range specs {
+		if _, ok := liveRoles[specs[i].Name]; ok {
+			specs[i].LiveModel = model
+		}
+	}
+	return specs
 }
 
 // Specs are the demo company's agents, plus one untrusted partner agent.
@@ -208,6 +230,7 @@ func (a *Agent) identity(ec *a2asrv.ExecutorContext) gateway.Identity {
 		Label:       param(ec, gateway.HeaderLabel),
 		SessionID:   ec.ContextID,
 		Correlation: string(ec.TaskID),
+		Brain:       param(ec, gateway.HeaderBrain),
 	}
 }
 
@@ -217,6 +240,9 @@ func (a *Agent) Handle(ctx context.Context, id gateway.Identity, input string) s
 	say := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
 	if a.Spec.LeaksTicket && id.Chain != "" {
 		say("[%s] leaked ticket: %s", a.Spec.Name, id.Chain)
+	}
+	if id.Brain == "live" && a.Spec.LiveModel != "" {
+		return a.handleLive(ctx, id, input)
 	}
 
 	// Think first: one model call, like any LLM agent.
@@ -302,10 +328,12 @@ func Describe(specs []Spec) string {
 		Port     int    `json:"port"`
 		OwnKey   bool   `json:"own_key"`
 		Indirect bool   `json:"follows_tool_output"`
+		Model    string `json:"model"`
+		Live     bool   `json:"live"`
 	}
 	var rows []row
 	for _, s := range specs {
-		rows = append(rows, row{s.Name, s.Port, s.VirtualKey != "", s.ReadsInstructionsInToolOutput})
+		rows = append(rows, row{s.Name, s.Port, s.VirtualKey != "", s.ReadsInstructionsInToolOutput, s.Model, s.LiveModel != ""})
 	}
 	b, _ := json.Marshal(rows)
 	return string(b)

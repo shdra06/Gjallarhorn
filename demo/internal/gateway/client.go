@@ -26,6 +26,9 @@ const (
 	HeaderLabel       = "x-gjallarhorn-label"
 	HeaderSession     = "x-bf-session-id"
 	HeaderCorrelation = "x-bf-agent-correlation-id"
+	// HeaderBrain asks the demo agents to think with the real model ("live") for this piece of
+	// work. Agents pass it on, so the whole chain runs live. Demo only.
+	HeaderBrain = "x-demo-brain"
 )
 
 // Identity is who a call is made as, and on behalf of which chain.
@@ -35,6 +38,7 @@ type Identity struct {
 	Label       string // attack-lab label ("attack" or "benign"), if any
 	SessionID   string
 	Correlation string
+	Brain       string // "live" to have the demo agents think with the real model
 }
 
 func (id Identity) headers() map[string]string {
@@ -50,6 +54,9 @@ func (id Identity) headers() map[string]string {
 	}
 	if id.Correlation != "" {
 		h[HeaderCorrelation] = id.Correlation
+	}
+	if id.Brain != "" {
+		h[HeaderBrain] = id.Brain
 	}
 	return h
 }
@@ -135,25 +142,66 @@ func classify(status int, data []byte) Result {
 	return r
 }
 
+// Message is one chat message.
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+	// ToolCalls are the tools an assistant message asked for; ToolCallID answers one of them
+	// (role "tool").
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+}
+
+// ToolCall is a model's native request to run a tool. Bifrost offers a model the MCP tools its
+// virtual key may use, so a real model can ask for them this way.
+type ToolCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
 // Chat calls a model through Bifrost and returns its reply.
 func (c *Client) Chat(ctx context.Context, id Identity, model, prompt string) Result {
-	r := c.post(ctx, "/v1/chat/completions", id, map[string]any{
-		"model":    model,
-		"messages": []map[string]string{{"role": "user", "content": prompt}},
-	})
+	return c.ChatMessages(ctx, id, model, []Message{{Role: "user", Content: prompt}})
+}
+
+// ChatMessages calls a model with a whole conversation (system, user, assistant and tool turns).
+func (c *Client) ChatMessages(ctx context.Context, id Identity, model string, msgs []Message) Result {
+	r, _ := c.ChatTurn(ctx, id, model, msgs, nil)
+	return r
+}
+
+// ChatTurn is ChatMessages that also offers the model extra function tools (OpenAI format, on
+// top of the MCP tools Bifrost adds) and returns the tools the model asked to run.
+func (c *Client) ChatTurn(ctx context.Context, id Identity, model string, msgs []Message, tools []any) (Result, []ToolCall) {
+	body := map[string]any{
+		"model":       model,
+		"messages":    msgs,
+		"temperature": 0.2,
+	}
+	if len(tools) > 0 {
+		body["tools"] = tools
+	}
+	r := c.post(ctx, "/v1/chat/completions", id, body)
+	var calls []ToolCall
 	if r.Status == http.StatusOK {
 		var out struct {
 			Choices []struct {
 				Message struct {
-					Content string `json:"content"`
+					Content   string     `json:"content"`
+					ToolCalls []ToolCall `json:"tool_calls"`
 				} `json:"message"`
 			} `json:"choices"`
 		}
 		if json.Unmarshal([]byte(r.Text), &out) == nil && len(out.Choices) > 0 {
 			r.Text = out.Choices[0].Message.Content
+			calls = out.Choices[0].Message.ToolCalls
 		}
 	}
-	return r
+	return r, calls
 }
 
 // Tool runs an MCP tool through Bifrost's tool gateway. name is Bifrost's registered tool name
