@@ -1,0 +1,78 @@
+<template>
+  <style>
+    @font-face { font-family: 'Geist'; src: url(assets/fonts/geist.woff2) format('woff2'); font-weight: 100 900; }
+    @font-face { font-family: 'Geist Mono'; src: url(assets/fonts/geist-mono.woff2) format('woff2'); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; overflow: hidden; background: var(--ground); color: var(--ink); font-family: var(--font); 
+      --ground: #f5f7fa; --ground-2: #eef2f7; --panel: #ffffff; --line: #e2e7ee; --line-2: #cdd5e0;
+      --ink: #0f172a; --muted: #5b6b80; --teal: #0e7490; --blue: #0284c7; --red: #dc2626; --amber: #d97706;
+      --green: #059669; --orange: #ea580c; --violet: #7c3aed;
+      --font: 'Geist', 'Segoe UI', sans-serif; --mono: 'Geist Mono', 'Consolas', monospace; }
+    #root * { box-sizing: border-box; }
+    #title-fade { position: absolute; inset: 0; background: #f5f7fa; z-index: 50; pointer-events: none; }
+    .co { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; z-index: 20; }
+    .co-box { position: absolute; border: 4px solid; border-radius: 14px; transform-origin: 50% 50%; }
+    .co-box.dashed { border-style: dashed; border-width: 3px; }
+    .co-tag { position: absolute; display: flex; align-items: center; gap: 14px; padding: 12px 22px 12px 12px; background: #ffffff;
+      border: 2.5px solid; border-radius: 16px; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16); white-space: nowrap; }
+    .co-tag.plain { padding-left: 22px; }
+    .co-tag b { width: 46px; height: 46px; border-radius: 50%; color: #ffffff; font-size: 28px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: none; }
+    .co-tag strong { display: block; font-size: 31px; font-weight: 650; line-height: 1.2; color: var(--ink); }
+    .co-tag em { display: block; font-style: normal; font-size: 28px; line-height: 1.25; color: var(--muted); }
+
+    #title-chain { position: absolute; top: 400px; left: 0; width: 100%; display: flex; justify-content: center; align-items: center; gap: 22px; font-family: var(--mono); font-size: 44px; }
+    .title-pill { padding: 16px 30px; border-radius: 999px; background: #ffffff; border: 2.5px solid var(--line-2); color: var(--ink); box-shadow: 0 8px 22px rgba(15, 23, 42, 0.08); }
+    .title-pill.orange { border-color: var(--orange); }
+    .title-pill.target { border-color: var(--line-2); }
+    .title-sep { color: var(--muted); font-size: 40px; }
+    #title-stop { position: absolute; top: 540px; left: 0; width: 100%; text-align: center; font-family: var(--mono); font-size: 36px; color: var(--red); }
+    #title-name { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 34px; background: var(--ground); }
+    #title-row { display: flex; align-items: center; gap: 40px; }
+    #title-word { font-size: 160px; font-weight: 750; letter-spacing: 0.06em; line-height: 1; color: var(--ink); }
+    #title-head { font-size: 64px; font-weight: 700; letter-spacing: -0.01em; color: var(--ink); }
+    #title-head em { font-style: normal; color: var(--teal); }
+    #title-sub { font-size: 34px; color: var(--muted); }
+  </style>
+  <div id="root" data-composition-id="title" data-width="1920" data-height="1080">
+    <div id="title-chainw" class="clip" data-start="0" data-duration="4.01">
+      <div id="title-chain">
+        <span id="title-p0" class="title-pill orange">customer chat</span>
+        <span id="title-sep1" class="title-sep">›</span><span id="title-p1" class="title-pill ">support</span>
+        <span id="title-sep2" class="title-sep">›</span><span id="title-p2" class="title-pill ">billing</span>
+        <span id="title-sep3" class="title-sep">→</span><span id="title-p3" class="title-pill target">billing.refund</span>
+      </div>
+      <div id="title-stop">✕ stopped mid-air</div>
+    </div>
+    <div id="title-name" class="clip" data-start="3.96" data-duration="3.6">
+      <div id="title-row"><svg id="title-logo" width="132" height="132" viewBox="0 0 64 64" aria-hidden="true">
+        <rect width="64" height="64" rx="14" fill="#0b1424" />
+        <path d="M14 40c8-16 28-22 38-20-6 3-9 8-10 14l-6-2c-1 5-4 9-8 12l-2-6c-4 1-8 2-12 2z" fill="#38e1ff" />
+        <circle cx="46" cy="20" r="4" fill="#ff3b5c" />
+      </svg><div id="title-word">GJALLARHORN</div></div>
+      <div id="title-head">Know which agent did it. <em>Stop it mid-air.</em></div>
+      <div id="title-sub">An open-source plugin for the Bifrost AI gateway</div>
+    </div>
+    <div id="title-fade" data-layout-ignore></div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // Dip from and to the ground at the scene's edges.
+    tl.set("#title-fade", { opacity: 1 }, 0);
+    tl.to("#title-fade", { opacity: 0, duration: 0.35, ease: "power2.out" }, 0);
+    tl.fromTo("#title-fade", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power2.in", immediateRender: false }, 7.24);
+    tl.fromTo("#title-p0", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.25, ease: "power3.out" }, 0.55);
+    tl.fromTo("#title-p1", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.25, ease: "power3.out" }, 0.93);
+    tl.fromTo("#title-sep1", { opacity: 0 }, { opacity: 1, duration: 0.15 }, 0.85);
+    tl.fromTo("#title-p2", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.25, ease: "power3.out" }, 1.31);
+    tl.fromTo("#title-sep2", { opacity: 0 }, { opacity: 1, duration: 0.15 }, 1.23);
+    tl.fromTo("#title-p3", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.25, ease: "power3.out" }, 1.69);
+    tl.fromTo("#title-sep3", { opacity: 0 }, { opacity: 1, duration: 0.15 }, 1.61);
+    tl.to("#title-p3", { borderColor: "#dc2626", color: "#dc2626", duration: 0.2 }, 2.51);
+    tl.fromTo("#title-stop", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, 2.56);
+    tl.to("#title-chain, #title-stop", { opacity: 0, duration: 0.2, ease: "power2.in" }, 3.74);
+    tl.fromTo("#title-logo", { opacity: 0, scale: 0.7, rotation: -12 }, { opacity: 1, scale: 1, rotation: 0, duration: 0.45, ease: "back.out(1.6)" }, 3.96);
+    tl.fromTo("#title-word", { opacity: 0, scale: 1.08, filter: "blur(10px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.5, ease: "expo.out" }, 4.01);
+    tl.fromTo("#title-head", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.4, ease: "expo.out" }, 4.46);
+    tl.fromTo("#title-sub", { opacity: 0 }, { opacity: 1, duration: 0.4 }, 4.86);
+    window.__timelines["title"] = tl;
+  </script>
+</template>

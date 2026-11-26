@@ -3,6 +3,7 @@
 //
 //   bash deploy/demo/run-console.sh            # start the demo first
 //   node console/scripts/screenshots.mjs [--browser path] [--url http://localhost:18788] [--out docs/images]
+//                                        [--theme light|dark]
 //
 // The token is the demo's (GJ_ADMIN_TOKEN, or the default the demo script prints).
 import { spawn } from 'node:child_process';
@@ -16,6 +17,7 @@ const arg = (name, fallback) => {
 };
 const url = arg('url', 'http://localhost:18788');
 const out = arg('out', 'docs/images');
+const theme = arg('theme', 'light');
 const token = process.env.GJ_ADMIN_TOKEN ?? 'demo-admin-token-0123456789abcdef';
 const candidates = [
   arg('browser', process.env.BROWSER),
@@ -93,6 +95,10 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url });
   await sleep(1500);
+  // The landing page, in the chosen theme.
+  await js(`localStorage.setItem('gj.theme', ${JSON.stringify(theme)}); sessionStorage.removeItem('gj.token'); location.reload(); true`);
+  await sleep(4500);
+  await shot('landing');
   // Sign in as the console would, and skip the first-run tour.
   await js(`sessionStorage.setItem('gj.token', ${JSON.stringify(token)}); localStorage.setItem('gj.toured', '1'); location.reload(); true`);
   await sleep(4000);

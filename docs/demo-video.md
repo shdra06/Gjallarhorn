@@ -3,17 +3,20 @@
 **Target:** under 3 minutes, a human voice, and the wow moment in the first 30 seconds. Every shot
 is the real console against the real demo stack, with no mock-ups.
 
-**Already built:** a narrated video (about 3:50, a launch intro followed by this walk-through,
-with captions) is generated from the running demo by `console/scripts/record.mjs` and
-`brag-output/build.mjs`. See [brag-output/README.md](../brag-output/README.md). The script below is
-for recording a version with a human voice.
+**Already built:** a narrated video of about 4 minutes 50 seconds, in the console's light theme,
+with captions. It tells the story first, then names every part of the screen with numbered
+labels, runs the attack and the co-pilot live, and ends with how Gjallarhorn is built and why. It
+is generated from the running demo by `console/scripts/record.mjs` and `brag-output/build.mjs`.
+See [brag-output/README.md](../brag-output/README.md). The script below is for recording a
+version with a human voice.
 
 ## Before recording
 
 1. Run `./demo.sh` and open <http://localhost:18788/> in a clean browser window at 1440×900 (or
-   record at 2560×1440 and scale down). Sign in.
-2. Close the first-run tour. In the demo panel, turn **Normal work** on and let it run for a
-   minute, so the airspace is busy and the timeline has history.
+   record at 2560×1440 and scale down). Pick the theme you want (☀ / ☾) and click **Start the
+   demo**. It signs in and turns on **Normal work**.
+2. Close the first-run tour. Let normal work run for a minute, so the airspace is busy and the
+   timeline has history.
 3. Hide the bookmarks bar and notifications. Zoom the browser to 100%.
 4. Recorder: OBS (free) at 60 fps. Record the voice separately if you can, in a quiet room,
    then lay it over the video.
@@ -74,8 +77,8 @@ says "Harm caused: email-send ×1".
 tricks an agent into emailing customer data out."
 
 **Do:** Open **Table** (key 2), type `email attack`, open the call. Click **Suggest a rule**.
-Scroll through the cards: three **Proven safe**, then the red **Rejected** ones ("would block 74
-pieces of normal work", plus one with an unknown field). Apply the top proven rule. Back to the
+Scroll through the cards: three **Proven safe**, then the red **Rejected** ones ("would block 6 or
+more pieces of normal work", plus one with an unknown field). Apply the top proven rule. Back to the
 airspace, run the same attack: it is cut off by the new rule.
 
 **Say:** "I ask the co-pilot for a fix. It suggests nine rules, and it doesn't trust any of

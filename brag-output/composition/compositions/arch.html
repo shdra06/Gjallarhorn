@@ -1,0 +1,182 @@
+<template>
+  <style>
+    @font-face { font-family: 'Geist'; src: url(assets/fonts/geist.woff2) format('woff2'); font-weight: 100 900; }
+    @font-face { font-family: 'Geist Mono'; src: url(assets/fonts/geist-mono.woff2) format('woff2'); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; overflow: hidden; background: var(--ground); color: var(--ink); font-family: var(--font); 
+      --ground: #f5f7fa; --ground-2: #eef2f7; --panel: #ffffff; --line: #e2e7ee; --line-2: #cdd5e0;
+      --ink: #0f172a; --muted: #5b6b80; --teal: #0e7490; --blue: #0284c7; --red: #dc2626; --amber: #d97706;
+      --green: #059669; --orange: #ea580c; --violet: #7c3aed;
+      --font: 'Geist', 'Segoe UI', sans-serif; --mono: 'Geist Mono', 'Consolas', monospace; }
+    #root * { box-sizing: border-box; }
+    #arch-fade { position: absolute; inset: 0; background: #f5f7fa; z-index: 50; pointer-events: none; }
+    .co { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; z-index: 20; }
+    .co-box { position: absolute; border: 4px solid; border-radius: 14px; transform-origin: 50% 50%; }
+    .co-box.dashed { border-style: dashed; border-width: 3px; }
+    .co-tag { position: absolute; display: flex; align-items: center; gap: 14px; padding: 12px 22px 12px 12px; background: #ffffff;
+      border: 2.5px solid; border-radius: 16px; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16); white-space: nowrap; }
+    .co-tag.plain { padding-left: 22px; }
+    .co-tag b { width: 46px; height: 46px; border-radius: 50%; color: #ffffff; font-size: 28px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: none; }
+    .co-tag strong { display: block; font-size: 31px; font-weight: 650; line-height: 1.2; color: var(--ink); }
+    .co-tag em { display: block; font-style: normal; font-size: 28px; line-height: 1.25; color: var(--muted); }
+
+    #arch-chapter { position: absolute; top: 70px; left: 0; width: 100%; display: flex; justify-content: center; z-index: 30; }
+    #arch-chapter span { font-weight: 650; font-size: 32px; letter-spacing: 0.04em; color: var(--ink); background: #ffffff;
+      border: 2px solid var(--line-2); border-radius: 999px; padding: 12px 34px 12px 14px; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+      display: flex; align-items: center; gap: 18px; }
+    #arch-chapter b { font-family: var(--mono); font-weight: 600; font-size: 28px; color: #ffffff; background: var(--teal); border-radius: 999px; padding: 6px 16px; }
+    #arch-board { position: absolute; inset: 0; }
+    .ab { position: absolute; border-radius: 20px; background: #ffffff; border: 2.5px solid var(--line-2); box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); }
+    .ab h4 { margin: 0; font-size: 31px; font-weight: 700; }
+    .ab p { margin: 6px 0 0; font-size: 28px; color: var(--muted); line-height: 1.3; }
+    .arrow { position: absolute; height: 4px; background: var(--line-2); border-radius: 2px; }
+    .arrow::after { content: ""; position: absolute; right: -4px; top: -8px; border-left: 14px solid var(--line-2); border-top: 10px solid transparent; border-bottom: 10px solid transparent; }
+    .vline { position: absolute; width: 4px; background: var(--line-2); border-radius: 2px; }
+    #a-callers { left: 60px; top: 160px; width: 230px; height: 170px; padding: 20px 22px; }
+    #a-bifrost { left: 330px; top: 108px; width: 770px; height: 282px; padding: 20px 24px; background: #fbfcfe; }
+    #a-bifrost .bf-head { display: flex; align-items: center; gap: 18px; }
+    #a-bifrost .bf-head img { height: 34px; }
+    #a-bifrost .bf-head span { font-size: 28px; color: var(--muted); }
+    #a-hooks { display: flex; gap: 12px; margin-top: 16px; }
+    #a-hooks span { font-family: var(--mono); font-size: 28px; padding: 8px 16px; border-radius: 10px; border: 2px solid var(--line-2); background: #ffffff; }
+    #a-plugin { position: absolute; left: 24px; right: 24px; bottom: 20px; height: 92px; border-radius: 14px; border: 3px solid var(--teal); background: #ecf7fa;
+      display: flex; align-items: center; justify-content: space-between; padding: 0 24px; }
+    #a-plugin strong { font-size: 32px; font-weight: 700; color: var(--teal); }
+    #a-plugin span { font-family: var(--mono); font-size: 28px; color: var(--muted); }
+    #a-up { left: 1140px; top: 160px; width: 240px; height: 170px; padding: 20px 22px; }
+    #a-ticket { left: 60px; top: 450px; width: 330px; height: 220px; padding: 20px 22px; border-style: dashed; }
+    #a-ticket h4 { font-family: var(--mono); font-size: 28px; color: var(--green); letter-spacing: 0.04em; }
+    #a-ticket code { display: block; margin-top: 8px; font-family: var(--mono); font-size: 28px; color: var(--ink); }
+    #a-ticket code i { font-style: normal; color: var(--muted); }
+    #a-engine { left: 430px; top: 450px; width: 950px; height: 220px; padding: 20px 24px; }
+    #a-chips { display: flex; align-items: center; gap: 10px; margin-top: 22px; }
+    #a-chips span { font-size: 28px; font-weight: 600; padding: 10px 18px; border-radius: 999px; border: 2.5px solid var(--line-2); background: #ffffff; }
+    #a-chips i { font-style: normal; color: var(--muted); font-size: 28px; }
+    #a-fail { left: 60px; top: 720px; width: 330px; height: 160px; padding: 18px 22px; }
+    #a-rec { left: 430px; top: 720px; width: 420px; height: 160px; padding: 18px 24px; }
+    #a-blocks { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
+    #a-blocks span { font-family: var(--mono); font-size: 28px; padding: 8px 14px; border-radius: 10px; background: #eef2f7; border: 2px solid var(--line-2); }
+    #a-blocks i { display: block; width: 22px; height: 4px; border-radius: 2px; background: var(--line-2); }
+    #a-use { left: 890px; top: 720px; width: 490px; height: 160px; padding: 18px 22px; }
+    #a-use div { display: flex; gap: 10px; margin-top: 16px; }
+    #a-use span { font-size: 28px; font-weight: 600; padding: 8px 14px; border-radius: 999px; border: 2px solid var(--line-2); background: #ffffff; }
+    #a-shot { position: absolute; left: 330px; top: 430px; width: 1050px; height: 470px; border-radius: 20px; overflow: hidden; border: 2.5px solid var(--line-2);
+      background: #ffffff; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22); z-index: 6; }
+    #a-shot img { position: absolute; left: -860px; top: -86px; width: 2400px; height: 1350px; }
+    #a-shot b { position: absolute; right: 18px; top: 16px; font-size: 28px; font-weight: 650; color: #ffffff; background: var(--teal); padding: 6px 16px; border-radius: 999px; }
+    #a-whys { position: absolute; left: 1430px; top: 108px; width: 440px; }
+    #a-whys h3 { margin: 0 0 12px; font-family: var(--mono); font-size: 28px; font-weight: 600; letter-spacing: 0.12em; color: #b45309; }
+    .a-why { margin-bottom: 12px; padding: 10px 18px; border-radius: 14px; background: #ffffff; border: 2px solid var(--line); border-left: 6px solid var(--amber); }
+    .a-why strong { display: block; font-size: 30px; font-weight: 700; line-height: 1.2; }
+    .a-why span { display: block; font-size: 28px; line-height: 1.25; color: var(--muted); }
+    #a-stack { position: absolute; left: 60px; top: 30px; width: 1320px; display: flex; align-items: center; gap: 26px; z-index: 7; }
+    #a-stack div { display: flex; align-items: center; gap: 10px; font-size: 28px; font-weight: 600; }
+    #a-stack img { width: 42px; height: 42px; }
+    .ring { position: absolute; border: 4px solid var(--teal); border-radius: 24px; box-shadow: 0 0 0 8px rgba(14, 116, 144, 0.14); z-index: 5; }
+  </style>
+  <div id="root" data-composition-id="arch" data-width="1920" data-height="1080">
+    <div id="arch-chapter" class="clip" data-start="0.25" data-duration="3.6"><span><b>05</b>How it’s built, and why</span></div>
+    <div id="arch-board">
+      <div id="a-callers" class="ab"><h4>Callers</h4><p>people, apps and agents</p></div>
+      <div id="a-ar1" class="arrow" style="left: 292px; top: 244px; width: 30px;"></div>
+      <div id="a-bifrost" class="ab">
+        <div class="bf-head"><img src="assets/logos/bifrost-logo.png" alt="Bifrost" /><span>AI gateway · not forked</span></div>
+        <div id="a-hooks"><span>HTTP</span><span>PreLLM</span><span>PreMCP</span><span>PreA2A</span></div>
+        <div id="a-plugin"><strong>Gjallarhorn plugin</strong><span>thin adapter (.so)</span></div>
+      </div>
+      <div id="a-ar2" class="arrow" style="left: 1102px; top: 244px; width: 30px;"></div>
+      <div id="a-up" class="ab"><h4>Upstream</h4><p>models, tools and agents</p></div>
+      <div id="a-v1" class="vline" style="left: 712px; top: 392px; height: 56px;"></div>
+      <div id="a-ticket" class="ab"><h4>SIGNED TICKET ✓</h4><code>customer-chat</code><code><i>›</i> support</code><code><i>›</i> billing</code></div>
+      <div id="a-ar3" class="arrow" style="left: 392px; top: 560px; width: 30px;"></div>
+      <div id="a-engine" class="ab"><h4>Gjallarhorn engine · plain Go</h4><p>no Bifrost code inside · ≈50 µs per decision</p>
+        <div id="a-chips"><span id="a-c0">identity</span><i>›</i><span id="a-c1">ticket</span><i>›</i><span id="a-c2">lockdowns</span><i>›</i><span id="a-c3">policy</span><i>›</i><span id="a-c4">deny wins</span></div>
+      </div>
+      <div id="a-v2" class="vline" style="left: 640px; top: 672px; height: 46px;"></div>
+      <div id="a-fail" class="ab"><h4>Fail closed</h4><p>plugin can’t start → the container stops</p></div>
+      <div id="a-rec" class="ab"><h4>Flight recorder</h4>
+        <div id="a-blocks"><span id="a-b0">#1</span><i></i><span id="a-b1">#2</span><i></i><span id="a-b2">#3</span><i></i><span id="a-b3">#4</span></div>
+      </div>
+      <div id="a-ar4" class="arrow" style="left: 852px; top: 798px; width: 30px;"></div>
+      <div id="a-use" class="ab"><h4>Read by</h4><div><span>console</span><span>replay</span><span>co-pilot</span></div></div>
+      <div id="a-ring-row1" class="ring" style="left: 48px; top: 96px; width: 1344px; height: 306px; opacity: 0;"></div>
+      <div id="a-ring-plugin" class="ring" style="left: 342px; top: 270px; width: 746px; height: 132px; opacity: 0;"></div>
+      <div id="a-ring-engine" class="ring" style="left: 418px; top: 438px; width: 974px; height: 244px; opacity: 0;"></div>
+      <div id="a-ring-ticket" class="ring" style="left: 48px; top: 438px; width: 354px; height: 244px; opacity: 0;"></div>
+      <div id="a-ring-chips" class="ring" style="left: 440px; top: 510px; width: 930px; height: 100px; opacity: 0;"></div>
+      <div id="a-ring-rec" class="ring" style="left: 418px; top: 708px; width: 974px; height: 184px; opacity: 0;"></div>
+      <div id="a-ring-fail" class="ring" style="left: 48px; top: 708px; width: 354px; height: 184px; opacity: 0;"></div>
+      <div id="a-whys"><h3>WHY THIS WAY</h3>
+        <div id="a-why0" class="a-why"><strong>Plugin, not a fork</strong><span>stays a standard Bifrost install</span></div>
+        <div id="a-why1" class="a-why"><strong>Plain Go engine</strong><span>tested on its own · 95.3% coverage</span></div>
+        <div id="a-why2" class="a-why"><strong>Gateway-signed tickets</strong><span>can’t be forged or trimmed</span></div>
+        <div id="a-why3" class="a-why"><strong>Deny always wins</strong><span>one deny beats any allow</span></div>
+        <div id="a-why4" class="a-why"><strong>Hash-chained recorder</strong><span>any edit to the record shows</span></div>
+        <div id="a-why5" class="a-why"><strong>Fail closed</strong><span>never unguarded traffic</span></div>
+        <div id="a-why6" class="a-why"><strong>Containers, offline</strong><span>one command, no accounts</span></div>
+      </div>
+    </div>
+    <div id="a-shotw" class="clip" data-start="8" data-duration="6.24"><div id="a-shot"><img src="assets/footage/bifrost-plugins.png" alt="" /><b>Bifrost’s own dashboard › Plugins</b></div></div>
+    <div id="a-stackw" class="clip" data-start="55.35" data-duration="6.72"><div id="a-stack">
+      <div><img src="assets/logos/go.svg" alt="" />Go</div>
+      <div><img src="assets/logos/react.svg" alt="" />React</div>
+      <div><img src="assets/logos/typescript.svg" alt="" />TypeScript</div>
+      <div><img src="assets/logos/threejs.svg" alt="" />Three.js</div>
+      <div><img src="assets/logos/vite.svg" alt="" />Vite</div>
+      <div><img src="assets/logos/podman.svg" alt="" />Podman</div>
+      <div><img src="assets/logos/docker.svg" alt="" />Docker</div>
+    </div></div>
+    <div id="arch-fade" data-layout-ignore></div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // Dip from and to the ground at the scene's edges.
+    tl.set("#arch-fade", { opacity: 1 }, 0);
+    tl.to("#arch-fade", { opacity: 0, duration: 0.35, ease: "power2.out" }, 0);
+    tl.fromTo("#arch-fade", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power2.in", immediateRender: false }, 61.75);
+    tl.fromTo("#arch-chapter span", { opacity: 0, y: -16 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, 0.3);
+    tl.to("#arch-chapter span", { opacity: 0, y: -10, duration: 0.25, ease: "power2.in" }, 3.55);
+    // A faint blueprint first; each line brings its part to full strength.
+    tl.fromTo(".ab, .arrow, .vline", { opacity: 0 }, { opacity: 0.2, duration: 0.5, stagger: 0.03, ease: "power2.out" }, 0.5);
+    tl.fromTo("#a-whys h3", { opacity: 0 }, { opacity: 1, duration: 0.4 }, 1.2);
+    tl.to("#a-callers, #a-bifrost, #a-up, #a-ar1, #a-ar2", { opacity: 1, duration: 0.4, ease: "power2.out" }, 3.36);
+    tl.fromTo("#a-ring-row1", { opacity: 0, scale: 1.04 }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, 3.36);
+    tl.to("#a-ring-row1", { opacity: 0, duration: 0.25 }, 4.15);
+    tl.fromTo("#a-ring-plugin", { opacity: 0, scale: 1.04 }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, 4.45);
+    tl.to("#a-ring-plugin", { opacity: 0, duration: 0.25 }, 14.34);
+    tl.fromTo("#a-shot", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, 8.05);
+    tl.to("#a-shot", { opacity: 0, duration: 0.25 }, 13.94);
+    tl.to("#a-engine, #a-v1", { opacity: 1, duration: 0.4, ease: "power2.out" }, 14.24);
+    tl.fromTo("#a-ring-engine", { opacity: 0, scale: 1.04 }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, 14.64);
+    tl.to("#a-ring-engine", { opacity: 0, duration: 0.25 }, 22.56);
+    tl.to("#a-ticket, #a-ar3", { opacity: 1, duration: 0.4, ease: "power2.out" }, 22.86);
+    tl.fromTo("#a-ring-ticket", { opacity: 0, scale: 1.04 }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, 22.86);
+    tl.to("#a-ring-ticket", { opacity: 0, duration: 0.25 }, 31.73);
+    tl.to("#a-c1", { borderColor: "#059669", color: "#059669", duration: 0.3 }, 23.26);
+    tl.fromTo("#a-ring-chips", { opacity: 0, scale: 1.04 }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, 32.03);
+    tl.to("#a-ring-chips", { opacity: 0, duration: 0.25 }, 40.69);
+    tl.to("#a-c0", { borderColor: "#0e7490", color: "#0e7490", duration: 0.3 }, 34.12);
+    tl.to("#a-c2", { borderColor: "#0e7490", color: "#0e7490", duration: 0.3 }, 35.87);
+    tl.to("#a-c3", { borderColor: "#0e7490", color: "#0e7490", duration: 0.3 }, 36.84);
+    tl.to("#a-c4", { borderColor: "#dc2626", color: "#dc2626", duration: 0.3 }, 37.32);
+    tl.to("#a-rec, #a-use, #a-ar4, #a-v2", { opacity: 1, duration: 0.4, ease: "power2.out" }, 40.99);
+    tl.fromTo("#a-ring-rec", { opacity: 0, scale: 1.04 }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, 40.99);
+    tl.to("#a-ring-rec", { opacity: 0, duration: 0.25 }, 49.17);
+    tl.fromTo("#a-b0", { backgroundColor: "#eef2f7" }, { backgroundColor: "#dff1f6", duration: 0.25 }, 41.29);
+    tl.fromTo("#a-b1", { backgroundColor: "#eef2f7" }, { backgroundColor: "#dff1f6", duration: 0.25 }, 41.51);
+    tl.fromTo("#a-b2", { backgroundColor: "#eef2f7" }, { backgroundColor: "#dff1f6", duration: 0.25 }, 41.73);
+    tl.fromTo("#a-b3", { backgroundColor: "#eef2f7" }, { backgroundColor: "#dff1f6", duration: 0.25 }, 41.95);
+    tl.to("#a-fail", { opacity: 1, duration: 0.4, ease: "power2.out" }, 49.47);
+    tl.fromTo("#a-ring-fail", { opacity: 0, scale: 1.04 }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, 49.47);
+    tl.to("#a-ring-fail", { opacity: 0, duration: 0.25 }, 55.15);
+    tl.fromTo("#a-why0", { opacity: 0, x: 24 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, 8);
+    tl.fromTo("#a-why1", { opacity: 0, x: 24 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, 18.53);
+    tl.fromTo("#a-why2", { opacity: 0, x: 24 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, 30.03);
+    tl.fromTo("#a-why3", { opacity: 0, x: 24 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, 37.32);
+    tl.fromTo("#a-why4", { opacity: 0, x: 24 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, 44.41);
+    tl.fromTo("#a-why5", { opacity: 0, x: 24 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, 51.66);
+    tl.fromTo("#a-why6", { opacity: 0, x: 24 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, 58.71);
+    tl.fromTo("#a-stack > div", { opacity: 0, y: -14 }, { opacity: 1, y: 0, duration: 0.35, stagger: 0.12, ease: "expo.out" }, 55.4);
+    tl.fromTo("#arch-board", { scale: 1 }, { scale: 1.015, duration: 61.57, ease: "none" }, 0.2);
+    window.__timelines["arch"] = tl;
+  </script>
+</template>

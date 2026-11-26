@@ -3,12 +3,13 @@
 // follows every move and click, so the footage reads like a screen recording.
 //
 //   ./demo.sh                                                    # start the demo first
-//   node console/scripts/record.mjs --out <dir> [--shots hook,copilot,tour] [--size 1920x1080]
-//                                   [--voice brag-output/voice] [--quality 55] [--warm 20]
+//   node console/scripts/record.mjs --out <dir> [--shots story,start,attack,copilot] [--size 1920x1080]
+//                                   [--voice brag-output/voice] [--quality 55] [--warm 20] [--theme light]
 //
 // Each shot is saved as <dir>/<shot>.mp4 (30 fps) plus <dir>/<shot>.marks.json, which lists
 // when each action happened, in seconds from the first frame, for the video edit. The shots act
 // in time with the narration in --voice (marks named vo:<line id> say where each line starts).
+// Marks with a rect say where a part of the screen was, so the edit can label it.
 // Needs ffmpeg on the PATH. The token is the demo's (GJ_ADMIN_TOKEN, or the demo default).
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,7 +22,8 @@ const arg = (name, fallback) => {
 };
 const url = arg('url', 'http://localhost:18788');
 const out = resolve(arg('out', 'footage'));
-const shots = arg('shots', 'hook,copilot,tour').split(',');
+const shots = arg('shots', 'story,start,attack,copilot').split(',');
+const theme = arg('theme', 'light');
 const [W, H] = arg('size', '1920x1080').split('x').map(Number);
 const token = process.env.GJ_ADMIN_TOKEN ?? 'demo-admin-token-0123456789abcdef';
 const gpu = !process.argv.includes('--swiftshader');
@@ -122,6 +124,7 @@ const pointerScript = `(() => {
     window.addEventListener('mousemove', (e) => { x = e.clientX; y = e.clientY; draw(); }, true);
     window.addEventListener('mousedown', () => { s = 0.86; draw(); }, true);
     window.addEventListener('mouseup', () => { s = 1; draw(); }, true);
+    window.__gjPointerVisible = (v) => { wrap.style.opacity = v ? '1' : '0'; };
   };
   if (document.documentElement) make(); else document.addEventListener('DOMContentLoaded', make);
 })()`;
@@ -256,6 +259,31 @@ async function waitFor(expression, ms = 20000) {
   throw new Error(`timed out waiting for ${expression}`);
 }
 
+// Scrolls the page itself (the landing page), smoothly, to a y position.
+async function scrollPage(y, ms = 1400) {
+  await js(`new Promise((done) => {
+    const from = scrollY;
+    const t0 = performance.now();
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / ${ms});
+      const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+      scrollTo({ top: from + (${y} - from) * e, behavior: 'instant' });
+      if (k < 1) requestAnimationFrame(step); else done(true);
+    };
+    requestAnimationFrame(step);
+  })`);
+}
+// Brings a step of the landing page's story to the middle of the screen.
+async function scrollToStep(i, ms = 1600) {
+  const y = await js(`(() => {
+    const el = document.querySelector('.s-steps li[data-step="${i}"]');
+    const b = el.getBoundingClientRect();
+    return Math.round(scrollY + b.top + b.height / 2 - innerHeight / 2);
+  })()`);
+  await scrollPage(y, ms);
+}
+const pointer = (on) => js(`window.__gjPointerVisible && window.__gjPointerVisible(${on}); true`);
+
 // ---- Recording -----------------------------------------------------------------------------------
 let frames = null;
 let marks = null;
@@ -280,6 +308,17 @@ async function markAt(name, selector, text) {
     if (!el) return null;
     const b = el.getBoundingClientRect();
     return {x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height)};
+  })()`);
+  mark(name, r ?? undefined);
+}
+// Marks the box around every element that matches, for a label on a group.
+async function markUnion(name, selector) {
+  const r = await js(`(() => {
+    const bs = [...document.querySelectorAll(${JSON.stringify(selector)})].map(e => e.getBoundingClientRect()).filter(b => b.width > 0 && b.height > 0);
+    if (!bs.length) return null;
+    const x = Math.min(...bs.map(b => b.left)), y = Math.min(...bs.map(b => b.top));
+    const r = Math.max(...bs.map(b => b.right)), btm = Math.max(...bs.map(b => b.bottom));
+    return {x: Math.round(x), y: Math.round(y), w: Math.round(r - x), h: Math.round(btm - y)};
   })()`);
   mark(name, r ?? undefined);
 }
@@ -316,11 +355,20 @@ async function stopRecording(name) {
 }
 
 // ---- The shots -------------------------------------------------------------------------------------
-async function openConsole() {
+// The landing page, signed out, in the chosen theme, with the first-run tour already seen.
+async function openLanding() {
   await send('Page.navigate', { url });
   await sleep(1500);
-  await js(`sessionStorage.setItem('gj.token', ${JSON.stringify(token)}); localStorage.setItem('gj.toured', '1'); location.reload(); true`);
-  await sleep(3500);
+  await js(`localStorage.setItem('gj.theme', ${JSON.stringify(theme)}); localStorage.setItem('gj.toured', '1'); sessionStorage.removeItem('gj.token'); location.reload(); true`);
+  await sleep(4000);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mx, y: my });
+}
+// Signs in the way a returning operator would, unless the console is already open.
+async function ensureConsole() {
+  if (await js(`!!document.querySelector('.topbar')`)) return;
+  await js(`sessionStorage.setItem('gj.token', ${JSON.stringify(token)}); location.reload(); true`);
+  await waitFor(`document.querySelectorAll('.column-title').length === 4`, 30000);
+  await sleep(2500);
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mx, y: my });
 }
 async function resetState() {
@@ -387,42 +435,139 @@ const SHOTS = {
     await stopRecording('fps');
   },
 
-  // The headline attack cut off, the incident, and a lockdown.
-  async hook() {
+  // The cold open: the landing page's hero, then its story, one step per line.
+  async story() {
+    await pointer(false);
+    await scrollPage(0, 10);
+    await sleep(1500);
+    await startRecording();
+    mark('start');
+    await sleep(1100);
+    say('s1');
+    await markAt('hero', '.l-hero-copy');
+    await done('s1', 0.25);
+    say('s2');
+    await scrollToStep(0, 1900);
+    await markAt('step0', '.s-steps li[data-step="0"]');
+    await markAt('art', '.s-pin');
+    await done('s2', 0.3);
+    say('s3');
+    await scrollToStep(1, 1500);
+    await sleep(500);
+    await markAt('step1', '.s-steps li[data-step="1"]');
+    await markAt('bubble', '.s-bubble');
+    await markAt('art1', '.s-pin');
+    await done('s3', 0.3);
+    say('s4');
+    await done('s4', 0.3);
+    say('s5');
+    await done('s5', 0.2);
+    mark('end');
+    await stopRecording('story');
+  },
+
+  // Back to the top: "Start the demo", then each part of the console, named as it is pointed at.
+  async start() {
+    await scrollPage(0, 10);
+    await pointer(true);
+    await moveTo(W * 0.55, H * 0.62, 10);
+    await sleep(1200);
+    await startRecording();
+    mark('start');
+    await sleep(900);
+    say('l1');
+    await markAt('hero', '.l-hero-copy');
+    await word('l1', 'click');
+    await aim('.l-ctas .l-btn.primary', 'Start the demo', 900);
+    await markAt('start-btn', '.l-ctas .l-btn.primary');
+    await word('l1', 'demo');
+    await click('.l-ctas .l-btn.primary', 'Start the demo', 150);
+    mark('click-start');
+    await waitFor(`document.querySelectorAll('.column-title').length === 4 && !!document.querySelector('.hud.demo')`, 30000);
+    await sleep(500);
+    mark('console');
+    await moveTo(W * 0.6, H * 0.55, 700);
+    await done('l1', 0.3);
+    say('t1');
+    await markUnion('lbl-airspace', '.node-label, .column-title');
+    await word('t1', 'airspace');
+    await moveTo(W * 0.5, H * 0.45, 900);
+    await word('t1', 'people');
+    await aim('.column-title', 'People', 650);
+    await markAt('col-people', '.column-title', 'People');
+    await word('t1', 'agents');
+    await aim('.column-title', 'Agents', 450);
+    await markAt('col-agents', '.column-title', 'Agents');
+    await word('t1', 'tools');
+    await aim('.column-title', 'Tools', 450);
+    await markAt('col-tools', '.column-title', 'Tools');
+    await word('t1', 'models');
+    await aim('.column-title', 'Models', 450);
+    await markAt('col-models', '.column-title', 'Models');
+    await done('t1', 0.3);
+    say('t2');
+    await aim('[aria-label="Legend"]', null, 900);
+    await markAt('lbl-legend', '[aria-label="Legend"]');
+    await done('t2', 0.3);
+    say('t3');
+    await word('t3', 'numbers');
+    await aim('.hud.stats', null, 800);
+    await markAt('lbl-stats', '.hud.stats');
+    await word('t3', 'blocked');
+    await aim('.hud.feed', null, 800);
+    await markAt('lbl-feed', '.hud.feed');
+    await word('t3', 'demo');
+    await aim('.hud.demo .demo-head', null, 800);
+    await markAt('lbl-demo', '.hud.demo');
+    await done('t3', 0.3);
+    say('t4');
+    await word('t4', 'switch');
+    await aim('.mode-switch', null, 800);
+    await markAt('lbl-mode', '.mode-switch');
+    await word('t4', 'timeline');
+    await aim('.timeline .histogram', null, 800);
+    await markAt('lbl-timeline', '.timeline');
+    await done('t4', 0.6);
+    mark('end');
+    await stopRecording('start');
+  },
+
+  // The story, live: the refund is cut off, the incident (named part by part), a lockdown.
+  async attack() {
+    await ensureConsole();
     await key('Escape');
     await moveTo(W * 0.55, H * 0.6, 10);
     await sleep(800);
     await startRecording();
     mark('start');
-    await sleep(1200);
+    await sleep(1000);
     say('a1');
-    // Point at each column as it is named.
-    await word('a1', 'people');
-    await aim('.column-title', 'People', 650);
-    await word('a1', 'agents');
-    await aim('.column-title', 'Agents', 500);
-    await word('a1', 'tools');
-    await aim('.column-title', 'Tools', 500);
-    await word('a1', 'models');
-    await aim('.column-title', 'Models', 500);
-    await done('a1', 0.3);
-    say('a2');
-    await aim('.attack-btn', 'Refund borrowed', 1200, -0.25);
-    await sleep(300);
+    await word('a1', 'launch');
+    await aim('.attack-btn', 'Refund borrowed', 900, -0.25);
     await markAt('hover-attack', '.hud.demo');
-    await done('a2', 0.1);
+    await markAt('attack-btn', '.attack-btn', 'Refund borrowed');
+    await done('a1', 0.05);
     await click('.attack-btn', 'Refund borrowed', 150, -0.25);
     mark('click-attack');
     await sleep(200);
-    say('a3');
+    say('a2');
     await waitFor(`!!document.querySelector('.intercept')`, 15000);
     await markAt('blocked', '.intercept', 'refunds-need-an-operator');
-    await done('a3', 0.4);
+    await done('a2', 0.4);
     say('n1');
     await click('.intercept', 'refunds-need-an-operator', 900);
-    await waitFor(`!!document.querySelector('.panel.incident')`);
+    await waitFor(`!!document.querySelector('.panel.incident .steps')`);
     await sleep(400);
     await markAt('incident-open', '.panel.incident');
+    await markAt('inc-title', '.panel.incident h2');
+    await markAt('inc-chain', '.panel.incident .route');
+    await markAt('inc-lock', '.panel.incident .btn.danger', 'Lock');
+    await word('n1', 'chain');
+    await aim('.panel.incident .route', null, 700);
+    await word('n1', 'decision');
+    await aim('.panel.incident .steps', null, 700);
+    await markAt('inc-steps', '.panel.incident .steps');
+    await markAt('inc-rule', '.panel.incident .steps li', 'Blocked');
     await done('n1', 0.3);
     say('n2');
     await scrollTo('.panel.incident .copilot', 90, 1400);
@@ -430,6 +575,7 @@ const SHOTS = {
     await done('n2', 0.4);
     say('n3');
     await scrollTo('.panel.incident .eyebrow', 0, 700);
+    await markAt('inc-lock2', '.panel.incident .btn.danger', 'Lock');
     await click('.panel.incident .btn.danger', 'Lock', 700);
     await waitFor(`!!document.querySelector('.modal')`);
     await markAt('lock-dialog', '.modal');
@@ -441,11 +587,12 @@ const SHOTS = {
     await key('Escape');
     await moveTo(W * 0.52, H * 0.74, 1200);
     mark('locked-airspace');
+    await markAt('locked2', '.node-label', 'billing');
     await done('n3', 0.3);
     say('n4');
-    await done('n4', 2.2);
+    await done('n4', 2.0);
     mark('end');
-    await stopRecording('hook');
+    await stopRecording('attack');
     await resetState();
   },
 
@@ -454,6 +601,7 @@ const SHOTS = {
     const before = await api('GET', '/v1/policy');
     if (before.status !== 200) throw new Error(`policy: ${before.status}`);
     try {
+      await ensureConsole();
       await key('Escape');
       await sleep(500);
       await startRecording();
@@ -463,6 +611,7 @@ const SHOTS = {
       await key('3');
       mark('policy-view');
       await word('c1', 'remove');
+      await markAt('pol-rules', '.rule-list');
       await click('.rule-card', 'external-chains-email-only-via-support', 900);
       mark('rule-picked');
       await word('c1', 'email');
@@ -477,11 +626,13 @@ const SHOTS = {
         return true;
       })()`);
       await markAt('rule-removed', '.policy-view .editor');
+      await markAt('pol-editor', '.policy-view .editor');
       await done('c1', 0.2);
       say('c2');
       await waitFor(`!!document.querySelector('.simulation .safe')`, 20000);
       await markAt('replay-checked', '.simulation');
       await aim('.policy-view .btn.primary', 'Save', 900);
+      await markAt('pol-save', '.policy-view .btn.primary', 'Save');
       await word('c2', 'so');
       await click('.policy-view .btn.primary', 'Save', 150);
       await sleep(500);
@@ -505,26 +656,36 @@ const SHOTS = {
       await click('input[type=search]', null, 600);
       await typeText('email attack', 45);
       await markAt('filtered', '.table-view');
+      await markAt('tbl-toolbar', '.table-view .toolbar');
+      await markAt('tbl-row', 'tbody tr');
       await word('c4', 'open');
       await click('tbody tr', null, 600);
       await waitFor(`!!document.querySelector('.panel.incident')`);
       await markAt('incident-open', '.panel.incident');
       await word('c4', 'ask');
+      await markAt('suggest-btn', '.suggest-bar .btn.primary');
       await click('.suggest-bar .btn.primary', null, 700);
       mark('suggest');
       await done('c4', 0.2);
       say('c5');
       await waitFor(`document.querySelectorAll('.suggestion').length > 0`, 30000);
       mark('suggestions');
+      // The narration names the counts, so say what this take actually showed.
+      const counts = await js(`({proven: document.querySelectorAll('.suggestion.proven').length,
+        rejected: document.querySelectorAll('.suggestion.rejected').length, all: document.querySelectorAll('.suggestion').length})`);
+      console.log(`  suggestions: ${JSON.stringify(counts)}`);
+      mark(`counts:${counts.proven}/${counts.rejected}/${counts.all}`);
       await word('c5', 'every');
       await scrollTo('.suggestions', 70, 1400);
       await markAt('proven-cards', '.panel.incident');
+      await markUnion('proven-union', '.suggestion.proven');
       await done('c5', 0.3);
       say('c6');
       await done('c6', 0.4);
       say('c7');
       await scrollTo('.suggestion.rejected', 70, 1500);
       await markAt('rejected-cards', '.panel.incident');
+      await markUnion('rejected-union', '.suggestion.rejected');
       await done('c7', 0.6);
       say('c8');
       await scrollTo('.suggestions', 70, 900);
@@ -561,38 +722,6 @@ const SHOTS = {
     }
   },
 
-  // The rest of the console: replay, an agent's panel, the table and the policy editor.
-  async tour() {
-    await key('Escape');
-    await sleep(400);
-    await startRecording();
-    mark('start');
-    await sleep(900);
-    say('t1');
-    await aim('.timeline button', 'Replay last minute', 1000);
-    await word('t1', 'replay');
-    await click('.timeline button', 'Replay last minute', 150);
-    mark('replay');
-    await done('t1', 0.1);
-    say('t2');
-    await click('.timeline button', 'Live', 500);
-    await click('.node-label', 'billing', 700);
-    await sleep(300);
-    await markAt('node-panel', '.panel');
-    await word('t2', 'browse');
-    await key('Escape');
-    await key('2');
-    mark('table');
-    await scrollTo('tbody tr:nth-child(30)', 80, 1500);
-    await word('t2', 'test');
-    await key('3');
-    mark('policy');
-    await done('t2', 1.4);
-    await key('1');
-    mark('end');
-    await sleep(600);
-    await stopRecording('tour');
-  },
 };
 
 try {
@@ -602,7 +731,7 @@ try {
   await send('Page.setBypassCSP', { enabled: true });
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
   await send('Page.addScriptToEvaluateOnNewDocument', { source: pointerScript });
-  await openConsole();
+  await openLanding();
   await resetState();
   await api('PUT', '/demo/traffic', { on: true });
   // Let normal work fill the airspace and the timeline.

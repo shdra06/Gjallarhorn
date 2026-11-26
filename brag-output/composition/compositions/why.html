@@ -1,0 +1,132 @@
+<template>
+  <style>
+    @font-face { font-family: 'Geist'; src: url(assets/fonts/geist.woff2) format('woff2'); font-weight: 100 900; }
+    @font-face { font-family: 'Geist Mono'; src: url(assets/fonts/geist-mono.woff2) format('woff2'); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; overflow: hidden; background: var(--ground); color: var(--ink); font-family: var(--font); 
+      --ground: #f5f7fa; --ground-2: #eef2f7; --panel: #ffffff; --line: #e2e7ee; --line-2: #cdd5e0;
+      --ink: #0f172a; --muted: #5b6b80; --teal: #0e7490; --blue: #0284c7; --red: #dc2626; --amber: #d97706;
+      --green: #059669; --orange: #ea580c; --violet: #7c3aed;
+      --font: 'Geist', 'Segoe UI', sans-serif; --mono: 'Geist Mono', 'Consolas', monospace; }
+    #root * { box-sizing: border-box; }
+    #why-fade { position: absolute; inset: 0; background: #f5f7fa; z-index: 50; pointer-events: none; }
+    .co { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; z-index: 20; }
+    .co-box { position: absolute; border: 4px solid; border-radius: 14px; transform-origin: 50% 50%; }
+    .co-box.dashed { border-style: dashed; border-width: 3px; }
+    .co-tag { position: absolute; display: flex; align-items: center; gap: 14px; padding: 12px 22px 12px 12px; background: #ffffff;
+      border: 2.5px solid; border-radius: 16px; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16); white-space: nowrap; }
+    .co-tag.plain { padding-left: 22px; }
+    .co-tag b { width: 46px; height: 46px; border-radius: 50%; color: #ffffff; font-size: 28px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: none; }
+    .co-tag strong { display: block; font-size: 31px; font-weight: 650; line-height: 1.2; color: var(--ink); }
+    .co-tag em { display: block; font-style: normal; font-size: 28px; line-height: 1.25; color: var(--muted); }
+
+    #why-chapter { position: absolute; top: 70px; left: 0; width: 100%; display: flex; justify-content: center; z-index: 30; }
+    #why-chapter span { font-weight: 650; font-size: 32px; letter-spacing: 0.04em; color: var(--ink); background: #ffffff;
+      border: 2px solid var(--line-2); border-radius: 999px; padding: 12px 34px 12px 14px; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+      display: flex; align-items: center; gap: 18px; }
+    #why-chapter b { font-family: var(--mono); font-weight: 600; font-size: 28px; color: #ffffff; background: var(--teal); border-radius: 999px; padding: 6px 16px; }
+    #why-head { position: absolute; top: 170px; left: 0; width: 100%; text-align: center; font-size: 60px; font-weight: 700; letter-spacing: -0.01em; }
+    #why-head em { font-style: normal; color: var(--teal); }
+    #why-chain { position: absolute; top: 280px; left: 130px; width: 1660px; height: 140px; }
+    .why-node { position: absolute; top: 0; width: 290px; height: 120px; border-radius: 18px; background: #ffffff; border: 2.5px solid var(--line-2);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; box-shadow: 0 8px 22px rgba(15, 23, 42, 0.07); }
+    .why-node strong { font-size: 36px; font-weight: 650; }
+    .why-node span { font-family: var(--mono); font-size: 28px; color: var(--muted); letter-spacing: 0.06em; }
+    .why-node.orange { border-color: var(--orange); }
+    .why-hop { position: absolute; top: 34px; width: 166px; text-align: center; }
+    .why-hop i { display: block; height: 3px; margin: 22px 10px 0; background: var(--line-2); border-radius: 2px; }
+    .why-hop em { display: inline-block; font-style: normal; font-size: 28px; font-weight: 600; color: var(--green); background: #e7f6ef; border-radius: 999px; padding: 4px 14px; }
+    #why-qs { position: absolute; top: 480px; left: 130px; width: 1660px; display: flex; gap: 40px; }
+    .why-q { flex: 1; display: flex; gap: 20px; padding: 28px 30px; border-radius: 22px; background: #ffffff; border: 2.5px solid var(--line-2); box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); }
+    .why-q b { flex: none; font-size: 72px; font-weight: 750; line-height: 0.9; color: var(--amber); }
+    .why-q strong { display: block; font-size: 38px; font-weight: 650; line-height: 1.2; }
+    .why-q span { display: block; margin-top: 10px; font-size: 29px; line-height: 1.3; color: var(--muted); }
+    #why-owasp { position: absolute; top: 790px; left: 0; width: 100%; display: flex; justify-content: center; }
+    #why-owasp div { display: flex; align-items: center; gap: 22px; padding: 16px 34px 16px 20px; border-radius: 999px; background: #ffffff; border: 2.5px solid var(--amber); font-size: 31px; }
+    #why-owasp img { width: 54px; height: 54px; }
+    #why-owasp b { font-weight: 700; }
+    #why-owasp em { font-style: normal; color: var(--muted); }
+    #why-myth { position: absolute; inset: 0; background: var(--ground); }
+    #why-myth-line { position: absolute; top: 150px; left: 260px; width: 1400px; text-align: center; font-size: 46px; font-weight: 600; line-height: 1.3; }
+    #why-arc { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+    #why-gate { position: absolute; left: 905px; top: 412px; }
+    #why-gate-label { position: absolute; left: 1060px; top: 400px; }
+    #why-gate-label strong { display: block; font-size: 46px; font-weight: 750; letter-spacing: 0.04em; }
+    #why-gate-label span { display: block; font-size: 32px; color: var(--muted); }
+    #why-bridge { position: absolute; top: 790px; left: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+    #why-bridge img { height: 52px; }
+    #why-bridge span { font-size: 32px; color: var(--muted); }
+  </style>
+  <div id="root" data-composition-id="why" data-width="1920" data-height="1080">
+    <div id="why-chapter" class="clip" data-start="0.25" data-duration="3.6"><span><b>01</b>Why the attack works</span></div>
+    <div id="why-a" class="clip" data-start="0" data-duration="19.77">
+      <h1 id="why-head">Each call is judged <em>on its own</em></h1>
+      <div id="why-chain">
+        <div id="why-n0" class="why-node orange" style="left: 0px;"><strong>customer chat</strong><span>OUTSIDE PARTY</span></div>
+        <div id="why-n1" class="why-node " style="left: 456px;"><strong>support</strong><span>AGENT</span></div>
+        <div id="why-n2" class="why-node " style="left: 912px;"><strong>billing</strong><span>AGENT</span></div>
+        <div id="why-n3" class="why-node " style="left: 1368px;"><strong>billing.refund</strong><span>TOOL</span></div>
+        <div id="why-h0" class="why-hop" style="left: 290px;"><em>✓ allowed</em><i></i></div>
+        <div id="why-h1" class="why-hop" style="left: 746px;"><em>✓ allowed</em><i></i></div>
+        <div id="why-h2" class="why-hop" style="left: 1202px;"><em>✓ allowed</em><i></i></div>
+      </div>
+      <div id="why-qs">
+        <div id="why-q0" class="why-q"><b>?</b><div><strong>Which agent really called?</strong><span>forwarded keys hide the agent</span></div></div>
+        <div id="why-q1" class="why-q"><b>?</b><div><strong>Who asked whom?</strong><span>no record of the chain</span></div></div>
+        <div id="why-q2" class="why-q"><b>?</b><div><strong>Was a permission borrowed?</strong><span>support borrowed billing’s refund</span></div></div>
+      </div>
+      <div id="why-owasp"><div><img src="assets/logos/owasp.svg" alt="" /><span><b>OWASP Agentic Top 10 (2026) · ASI03</b> <em>identity and privilege abuse: the confused deputy</em></span></div></div>
+    </div>
+    <div id="why-myth" class="clip" data-start="19.37" data-duration="10.35">
+      <p id="why-myth-line">Heimdall guards the Bifröst bridge, and blows the Gjallarhorn when trouble comes.</p>
+      <svg id="why-arc" viewBox="0 0 1920 1080" aria-hidden="true">
+        <path id="why-arc0" d="M 300 860 Q 960 170 1620 860" fill="none" stroke="#7c3aed" stroke-width="13" stroke-linecap="round" pathLength="1" stroke-dasharray="1 1.2" stroke-dashoffset="1" />
+        <path id="why-arc1" d="M 318 860 Q 960 206 1602 860" fill="none" stroke="#2563eb" stroke-width="13" stroke-linecap="round" pathLength="1" stroke-dasharray="1 1.2" stroke-dashoffset="1" />
+        <path id="why-arc2" d="M 336 860 Q 960 242 1584 860" fill="none" stroke="#0891b2" stroke-width="13" stroke-linecap="round" pathLength="1" stroke-dasharray="1 1.2" stroke-dashoffset="1" />
+        <path id="why-arc3" d="M 354 860 Q 960 278 1566 860" fill="none" stroke="#059669" stroke-width="13" stroke-linecap="round" pathLength="1" stroke-dasharray="1 1.2" stroke-dashoffset="1" />
+        <path id="why-arc4" d="M 372 860 Q 960 314 1548 860" fill="none" stroke="#d97706" stroke-width="13" stroke-linecap="round" pathLength="1" stroke-dasharray="1 1.2" stroke-dashoffset="1" />
+        <path id="why-arc5" d="M 390 860 Q 960 350 1530 860" fill="none" stroke="#dc2626" stroke-width="13" stroke-linecap="round" pathLength="1" stroke-dasharray="1 1.2" stroke-dashoffset="1" />
+      </svg>
+      <div id="why-gate"><svg id="why-gate-logo" width="110" height="110" viewBox="0 0 64 64" aria-hidden="true">
+        <rect width="64" height="64" rx="14" fill="#0b1424" />
+        <path d="M14 40c8-16 28-22 38-20-6 3-9 8-10 14l-6-2c-1 5-4 9-8 12l-2-6c-4 1-8 2-12 2z" fill="#38e1ff" />
+        <circle cx="46" cy="20" r="4" fill="#ff3b5c" />
+      </svg></div>
+      <div id="why-gate-label"><strong>GJALLARHORN</strong><span>the horn at its gate</span></div>
+      <div id="why-bridge"><img src="assets/logos/bifrost-logo.png" alt="Bifrost" /><span>the bridge: your AI gateway</span></div>
+    </div>
+    <div id="why-fade" data-layout-ignore></div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // Dip from and to the ground at the scene's edges.
+    tl.set("#why-fade", { opacity: 1 }, 0);
+    tl.to("#why-fade", { opacity: 0, duration: 0.35, ease: "power2.out" }, 0);
+    tl.fromTo("#why-fade", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power2.in", immediateRender: false }, 29.4);
+    tl.fromTo("#why-chapter span", { opacity: 0, y: -16 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, 0.3);
+    tl.to("#why-chapter span", { opacity: 0, y: -10, duration: 0.25, ease: "power2.in" }, 3.55);
+    tl.fromTo("#why-head", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, 0.85);
+    tl.fromTo("#why-n0", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, 1.1);
+    tl.fromTo("#why-n1", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, 1.35);
+    tl.fromTo("#why-n2", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, 1.6);
+    tl.fromTo("#why-n3", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, 1.85);
+    tl.fromTo("#why-h0", { opacity: 0, scale: 0.8 }, { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(2)" }, 2.72);
+    tl.fromTo("#why-h1", { opacity: 0, scale: 0.8 }, { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(2)" }, 3.02);
+    tl.fromTo("#why-h2", { opacity: 0, scale: 0.8 }, { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(2)" }, 3.32);
+    tl.fromTo("#why-q0", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, 8.12);
+    tl.fromTo("#why-q1", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, 9.55);
+    tl.fromTo("#why-q2", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, 11.51);
+    tl.to("#why-n2, #why-n3", { borderColor: "#d97706", duration: 0.3 }, 11.61);
+    tl.fromTo("#why-owasp div", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, 13.04);
+    tl.fromTo("#why-myth-line", { opacity: 0 }, { opacity: 1, duration: 0.4 }, 19.47);
+    tl.to("#why-arc0", { strokeDashoffset: 0, duration: 1.1, ease: "power2.inOut" }, 21.53);
+    tl.to("#why-arc1", { strokeDashoffset: 0, duration: 1.1, ease: "power2.inOut" }, 21.6);
+    tl.to("#why-arc2", { strokeDashoffset: 0, duration: 1.1, ease: "power2.inOut" }, 21.67);
+    tl.to("#why-arc3", { strokeDashoffset: 0, duration: 1.1, ease: "power2.inOut" }, 21.74);
+    tl.to("#why-arc4", { strokeDashoffset: 0, duration: 1.1, ease: "power2.inOut" }, 21.81);
+    tl.to("#why-arc5", { strokeDashoffset: 0, duration: 1.1, ease: "power2.inOut" }, 21.88);
+    tl.fromTo("#why-gate", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.45, ease: "back.out(1.8)" }, 23.24);
+    tl.fromTo("#why-bridge", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.4, ease: "expo.out" }, 25.81);
+    tl.fromTo("#why-gate-label", { opacity: 0, x: -16 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, 28.19);
+    window.__timelines["why"] = tl;
+  </script>
+</template>

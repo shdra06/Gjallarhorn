@@ -1,11 +1,14 @@
-// Builds the Gjallarhorn video's HyperFrames composition: a cinematic intro that hands over to
-// the narrated demo. The voice is the clock: every scene is timed from the narration's real
+// Builds the Gjallarhorn video's HyperFrames composition: a story-first, light-mode walk-through
+// of the real product. The voice is the clock: every scene is timed from the narration's real
 // lengths (voice/durations.json) and the footage's marks (composition/assets/footage/*.marks.json,
 // written by console/scripts/record.mjs), so re-recording or re-voicing only needs a rebuild.
 //
 //   node build.mjs            # writes composition/index.html and composition/compositions/*.html
+//
+// Footage scenes carry labels: a box around a part of the screen plus a tag naming it, placed
+// from the rects the recorder marked, so they always sit on the right element.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,34 +36,42 @@ function wordAt(id, w) {
   return lead + (i / t.length) * (dur(id) - lead - tail);
 }
 
-// Everything placed on the root: narration, sound effects, music.
-const vo = []; // { id, t }
-const sfx = []; // { file, t, vol }
-const scenes = []; // { id, start, duration, html }
+const vo = []; // { id, t, scene }
+const sfx = []; // { file, t, vol, scene }
 const W = 1920;
 const H = 1080;
 
-// The music's beat grid (bundled cue preset for vol-12, 110 BPM).
-const cues = readJson(join(here, 'composition', 'assets', 'music', 'bed.music-cues.json'));
-const strong = cues.strongCues.map((c) => c.time).sort((a, b) => a - b);
-
-// ---- Shared look ----------------------------------------------------------------------------------
+// ---- Shared look: the console's light theme -------------------------------------------------------
+const COLORS = { teal: '#0e7490', red: '#dc2626', green: '#059669', amber: '#d97706', blue: '#0284c7', orange: '#ea580c' };
 const PALETTE = `
-      --ground: #060a13; --ground-2: #0a1120; --panel: #0c1424; --line: #1c2a40; --line-2: #26384f;
-      --ink: #e6edf7; --muted: #93a5bc; --cyan: #38e1ff; --red: #ff4d6a; --amber: #ffb020; --green: #3ddc97;
-      --display: 'Oswald', sans-serif; --body: 'Roboto', sans-serif; --mono: 'IBM Plex Mono', monospace;`;
+      --ground: #f5f7fa; --ground-2: #eef2f7; --panel: #ffffff; --line: #e2e7ee; --line-2: #cdd5e0;
+      --ink: #0f172a; --muted: #5b6b80; --teal: #0e7490; --blue: #0284c7; --red: #dc2626; --amber: #d97706;
+      --green: #059669; --orange: #ea580c; --violet: #7c3aed;
+      --font: 'Geist', 'Segoe UI', sans-serif; --mono: 'Geist Mono', 'Consolas', monospace;`;
+const FONTS = `
+    @font-face { font-family: 'Geist'; src: url(assets/fonts/geist.woff2) format('woff2'); font-weight: 100 900; }
+    @font-face { font-family: 'Geist Mono'; src: url(assets/fonts/geist-mono.woff2) format('woff2'); font-weight: 100 900; }`;
 const LOGO = (size, id) => `<svg id="${id}" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true">
-        <rect width="64" height="64" rx="14" fill="#0b1424" stroke="#26384f" stroke-width="1.5" />
+        <rect width="64" height="64" rx="14" fill="#0b1424" />
         <path d="M14 40c8-16 28-22 38-20-6 3-9 8-10 14l-6-2c-1 5-4 9-8 12l-2-6c-4 1-8 2-12 2z" fill="#38e1ff" />
         <circle cx="46" cy="20" r="4" fill="#ff3b5c" />
       </svg>`;
 
 function sceneFile(id, duration, css, body, script, { fadeOut = true } = {}) {
   return `<template>
-  <style>
-    #root { position: absolute; inset: 0; overflow: hidden; background: var(--ground); color: var(--ink); font-family: var(--body); ${PALETTE} }
+  <style>${FONTS}
+    #root { position: absolute; inset: 0; overflow: hidden; background: var(--ground); color: var(--ink); font-family: var(--font); ${PALETTE} }
     #root * { box-sizing: border-box; }
-    #${id}-fade { position: absolute; inset: 0; background: #060a13; z-index: 50; pointer-events: none; }
+    #${id}-fade { position: absolute; inset: 0; background: #f5f7fa; z-index: 50; pointer-events: none; }
+    .co { position: absolute; left: 0; top: 0; width: ${W}px; height: ${H}px; pointer-events: none; z-index: 20; }
+    .co-box { position: absolute; border: 4px solid; border-radius: 14px; transform-origin: 50% 50%; }
+    .co-box.dashed { border-style: dashed; border-width: 3px; }
+    .co-tag { position: absolute; display: flex; align-items: center; gap: 14px; padding: 12px 22px 12px 12px; background: #ffffff;
+      border: 2.5px solid; border-radius: 16px; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16); white-space: nowrap; }
+    .co-tag.plain { padding-left: 22px; }
+    .co-tag b { width: 46px; height: 46px; border-radius: 50%; color: #ffffff; font-size: 28px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: none; }
+    .co-tag strong { display: block; font-size: 31px; font-weight: 650; line-height: 1.2; color: var(--ink); }
+    .co-tag em { display: block; font-style: normal; font-size: 28px; line-height: 1.25; color: var(--muted); }
 ${css}
   </style>
   <div id="root" data-composition-id="${id}" data-width="${W}" data-height="${H}">
@@ -82,19 +93,54 @@ ${script}
 
 // A chapter tag that lands top-centre for a few seconds.
 const chapterCss = (id) => `
-    #${id}-chapter { position: absolute; top: 74px; left: 0; width: 100%; display: flex; justify-content: center; z-index: 30; }
-    #${id}-chapter span { font-family: var(--display); font-weight: 600; font-size: 30px; letter-spacing: 0.22em; text-transform: uppercase;
-      color: var(--ink); background: rgba(6, 10, 19, 0.86); border: 1.5px solid var(--line-2); border-radius: 999px; padding: 10px 30px; }
-    #${id}-chapter b { color: var(--cyan); font-weight: 600; margin-right: 18px; }`;
-const chapterHtml = (id, n, label) =>
-  `    <div id="${id}-chapter" class="clip" data-start="0.25" data-duration="3.4"><span><b>${n}</b>${esc(label)}</span></div>`;
-const chapterJs = (id) =>
-  `    tl.fromTo("#${id}-chapter span", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.25, ease: "power3.out" }, 0.3);
-    tl.to("#${id}-chapter span", { opacity: 0, filter: "blur(6px)", duration: 0.2, ease: "power2.in" }, 3.4);`;
+    #${id}-chapter { position: absolute; top: 70px; left: 0; width: 100%; display: flex; justify-content: center; z-index: 30; }
+    #${id}-chapter span { font-weight: 650; font-size: 32px; letter-spacing: 0.04em; color: var(--ink); background: #ffffff;
+      border: 2px solid var(--line-2); border-radius: 999px; padding: 12px 34px 12px 14px; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+      display: flex; align-items: center; gap: 18px; }
+    #${id}-chapter b { font-family: var(--mono); font-weight: 600; font-size: 28px; color: #ffffff; background: var(--teal); border-radius: 999px; padding: 6px 16px; }`;
+const chapterHtml = (id, n, label, start = 0.25, d = 3.6) =>
+  `    <div id="${id}-chapter" class="clip" data-start="${start}" data-duration="${d}"><span><b>${n}</b>${esc(label)}</span></div>`;
+const chapterJs = (id, start = 0.25, d = 3.6) =>
+  `    tl.fromTo("#${id}-chapter span", { opacity: 0, y: -16 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, ${r2(start + 0.05)});
+    tl.to("#${id}-chapter span", { opacity: 0, y: -10, duration: 0.25, ease: "power2.in" }, ${r2(start + d - 0.3)});`;
+
+// ---- Labels -----------------------------------------------------------------------------------------
+// A label: a box around rect, and (unless boxOnly) a tag beside it with a number, a title and a
+// line of explanation. side: right | left | below | above (align: start | end), or tag: {left|right, top|bottom}.
+function label(sceneId, i, c) {
+  const pad = c.pad ?? 8;
+  const bx = Math.round(c.rect.x - pad);
+  const by = Math.round(c.rect.y - pad);
+  const bw = Math.round(c.rect.w + 2 * pad);
+  const bh = Math.round(c.rect.h + 2 * pad);
+  const col = COLORS[c.color ?? 'teal'];
+  const gap = 14;
+  let pos = '';
+  if (c.tag) {
+    pos = Object.entries(c.tag).map(([k, v]) => `${k}: ${Math.round(v)}px;`).join(' ');
+  } else if (c.side === 'right') pos = `left: ${bx + bw + gap}px; top: ${by + (c.dy ?? 0)}px;`;
+  else if (c.side === 'left') pos = `right: ${W - (bx - gap)}px; top: ${by + (c.dy ?? 0)}px;`;
+  else if (c.side === 'below') pos = c.align === 'end' ? `right: ${W - (bx + bw)}px; top: ${by + bh + gap}px;` : `left: ${bx}px; top: ${by + bh + gap}px;`;
+  else pos = c.align === 'end' ? `right: ${W - (bx + bw)}px; bottom: ${H - (by - gap)}px;` : `left: ${bx}px; bottom: ${H - (by - gap)}px;`;
+  const id = `${sceneId}-co${i}`;
+  const t = r2(c.t);
+  const d = r2(Math.max(0.9, c.until - c.t));
+  const tag = c.boxOnly
+    ? ''
+    : `\n      <div class="co-tag${c.n ? '' : ' plain'}" style="${pos} border-color: ${col};">${c.n ? `<b style="background: ${col};">${c.n}</b>` : ''}<span><strong>${esc(c.title)}</strong>${c.sub ? `<em>${esc(c.sub)}</em>` : ''}</span></div>`;
+  const html = `    <div id="${id}" class="clip co" data-start="${t}" data-duration="${d}" data-layout-allow-overlap data-layout-allow-overflow>
+      <div class="co-box${c.dashed ? ' dashed' : ''}" style="left: ${bx}px; top: ${by}px; width: ${bw}px; height: ${bh}px; border-color: ${col}; box-shadow: 0 0 0 7px ${col}26;"></div>${tag}
+    </div>`;
+  const js = `    tl.fromTo("#${id} .co-box", { opacity: 0, scale: 1.07 }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, ${r2(t + 0.02)});${c.boxOnly ? '' : `
+    tl.fromTo("#${id} .co-tag", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, ${r2(t + 0.12)});`}
+    tl.to("#${id} .co-box${c.boxOnly ? '' : `, #${id} .co-tag`}", { opacity: 0, duration: 0.22, ease: "power2.in" }, ${r2(t + d - 0.26)});`;
+  if (!c.silent) sfx.push({ file: 'drop_002.ogg', t: t + 0.05, vol: 0.16, scene: sceneId });
+  return { html, js };
+}
 
 // ---- Footage scenes ---------------------------------------------------------------------------------
 // Plays one recording, puts each narration line where the recorder said it, adds a click sound
-// for every click, and punches in on the part of the screen that matters.
+// for every click, punches in on the part of the screen that matters, and labels what is named.
 function zoomTo(rect, maxScale = 1.8, fill = 0.82) {
   if (!rect) return { s: 1, x: 0, y: 0 };
   const s = Math.max(1, Math.min(maxScale, (fill * W) / rect.w, (fill * H) / rect.h));
@@ -104,7 +150,7 @@ function zoomTo(rect, maxScale = 1.8, fill = 0.82) {
   const y = Math.min(0, Math.max(H * (1 - s), H / 2 - s * cy));
   return { s: r2(s), x: Math.round(x), y: Math.round(y) };
 }
-function footageScene({ id, clip, chapter, lead = 0.9, tailAfter = 'end', moves, extraSfx = [] }) {
+function footageScene({ id, clip, chapter, lead = 0.9, tailAfter = 'end', moves, labels = () => [], overlays = () => [], extraSfx = [] }) {
   const f = footage(clip);
   const m = (name) => {
     const k = f.marks.find((x) => x.name === name);
@@ -116,16 +162,18 @@ function footageScene({ id, clip, chapter, lead = 0.9, tailAfter = 'end', moves,
   const to = m(tailAfter).t + 0.2;
   const duration = r2(to - from);
   const local = (name) => r2(m(name).t - from);
+  const word = (lineId, w) => r2(local(`vo:${lineId}`) + wordAt(lineId, w));
   for (const k of f.marks) {
     if (k.name.startsWith('vo:')) vo.push({ id: k.name.slice(3), t: k.t - from, scene: id });
     if (k.name === 'click' && k.t > from && k.t < to) sfx.push({ file: 'click1.ogg', t: k.t - from + 0.03, vol: 0.32, scene: id });
   }
   for (const e of extraSfx) sfx.push({ ...e, t: local(e.at) + (e.offset ?? 0), scene: id });
+  const ctx = { m, local, word, duration };
   // Camera moves: each one eases from the previous framing to the next.
   let state = { s: 1, x: 0, y: 0 };
-  let free = 0.05; // the next move starts after the last one ends
+  let free = 0.05;
   const js = [`    tl.set("#${id}-cam", { scale: 1, x: 0, y: 0 }, 0);`];
-  for (const mv of moves({ m, local })) {
+  for (const mv of moves(ctx)) {
     const next = mv.rect ? zoomTo(mv.rect, mv.max, mv.fill) : { s: 1, x: 0, y: 0 };
     const t = r2(Math.max(free, mv.t));
     const d = mv.d ?? 0.8;
@@ -133,158 +181,41 @@ function footageScene({ id, clip, chapter, lead = 0.9, tailAfter = 'end', moves,
     state = next;
     free = r2(t + d + 0.02);
   }
+  const labs = labels(ctx)
+    .filter((c) => c.rect)
+    .map((c) => ({ ...c, until: Math.min(c.until, duration - 0.05) }))
+    .filter((c) => c.until - c.t >= 0.6)
+    .map((c, i) => label(id, i, c));
+  const ovs = overlays(ctx).map((o, i) => {
+    const oid = `${id}-ov${i}`;
+    const d = r2(Math.min(o.until, duration - 0.05) - o.t);
+    return {
+      html: `    <div id="${oid}" class="clip" data-start="${r2(o.t)}" data-duration="${d}" style="position: absolute; inset: 0; z-index: 25;" data-layout-allow-overlap>${o.html}</div>`,
+      js: `    tl.fromTo("#${oid} > *", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.4, ease: "expo.out" }, ${r2(o.t + 0.05)});
+    tl.to("#${oid} > *", { opacity: 0, duration: 0.25, ease: "power2.in" }, ${r2(o.t + d - 0.28)});`,
+    };
+  });
   const css = `
     #${id}-cam { position: absolute; left: 0; top: 0; width: ${W}px; height: ${H}px; transform-origin: 0 0; }
-    #${id}-v { position: absolute; left: 0; top: 0; width: ${W}px; height: ${H}px; object-fit: cover; }${chapter ? chapterCss(id) : ''}`;
+    #${id}-v { position: absolute; left: 0; top: 0; width: ${W}px; height: ${H}px; object-fit: cover; }
+    .stat-card { position: absolute; padding: 30px 40px 34px; border-radius: 22px; background: #ffffff; border: 2px solid var(--line-2); box-shadow: 0 18px 44px rgba(15, 23, 42, 0.18); }
+    .stat-card b { display: block; font-size: 120px; font-weight: 750; line-height: 1; letter-spacing: -0.02em; }
+    .stat-card span { display: block; margin-top: 12px; font-size: 34px; line-height: 1.3; color: var(--ink); }
+    .stat-card small { display: block; margin-top: 10px; font-size: 28px; line-height: 1.3; color: var(--muted); }${chapter ? chapterCss(id) : ''}`;
   const body = `    <div id="${id}-cam">
       <video id="${id}-v" class="clip" data-start="0" data-duration="${duration}" data-media-start="${r2(from)}" data-track-index="0" muted playsinline src="assets/footage/${clip}.mp4"></video>
+${labs.map((l) => l.html).join('\n')}
     </div>
+${ovs.map((o) => o.html).join('\n')}
 ${chapter ? chapterHtml(id, chapter[0], chapter[1]) : ''}`;
   const script = `${js.join('\n')}
+${labs.map((l) => l.js).join('\n')}
+${ovs.map((o) => o.js).join('\n')}
 ${chapter ? chapterJs(id) : ''}`;
-  return { id, duration, html: sceneFile(id, duration, css, body, script) };
+  return { id, duration, html: sceneFile(id, duration, css, body, script), local };
 }
 
-// ---- Intro (music forward, about 22 s) ------------------------------------------------------------
-function intro() {
-  const id = 'intro';
-  const hook = footage('hook');
-  const cop = footage('copilot');
-  const hm = (n) => hook.marks.find((x) => x.name === n);
-  const cm = (n) => cop.marks.find((x) => x.name === n);
-  const t = {};
-  t.i1 = 0.5;
-  t.i2 = t.i1 + dur('i1') + 0.25;
-  const i2end = t.i2 + dur('i2');
-  // The name lands on the first strong beat after "caught it mid-air".
-  const earliest = i2end + 0.3 + dur('i3') + 0.2;
-  t.name = strong.find((c) => c >= earliest) ?? cues.beats.map((b) => b.time).find((c) => c >= earliest);
-  t.i3 = r2(t.name - 0.2 - dur('i3'));
-  t.cut = r2(Math.max(i2end + 0.15, t.i3 - 0.35)); // the airspace footage comes in
-  t.i4 = r2(t.name + 2.9);
-  t.i5 = r2(t.i4 + dur('i4') + 0.35);
-  t.i6 = r2(t.i5 + dur('i5') + 0.35);
-  t.i7 = r2(t.i6 + dur('i6') + 0.5);
-  const end = r2(t.i7 + dur('i7') + 0.55);
-  for (const k of ['i1', 'i2', 'i3', 'i4', 'i5', 'i6', 'i7']) vo.push({ id: k, t: t[k], scene: id });
-
-  // Footage windows: the cut-off lands just before the name; the lockdown; the co-pilot's cards.
-  const blocked = hm('blocked');
-  const cutLen = r2(t.name - t.cut);
-  const cutFrom = r2(blocked.t - (cutLen - 0.55)); // the flight stops 0.55 s before the name
-  const lockFrom = r2(hm('locked').t + 0.2);
-  const copFrom = r2((cm('rejected-cards') ?? cm('proven-cards')).t - 1.6);
-  const h1 = t.i4 - 0.15;
-  const h1d = r2(t.i5 - 0.15 - h1);
-  const h2 = t.i5 - 0.15;
-  const h2d = r2(t.i6 - 0.15 - h2);
-  const z1 = zoomTo(blocked.rect ? { x: blocked.rect.x - 260, y: blocked.rect.y - 170, w: blocked.rect.w + 520, h: blocked.rect.h + 340 } : null, 2.2, 0.9);
-  const lockRect = hm('locked').rect;
-  const z2 = zoomTo(lockRect ? { x: lockRect.x - 330, y: lockRect.y - 140, w: lockRect.w + 660, h: lockRect.h + 420 } : null, 2, 0.95);
-  const copRect = (cm('rejected-cards') ?? cm('proven-cards')).rect;
-  const z3 = zoomTo(copRect ? { x: copRect.x, y: copRect.y + 60, w: copRect.w, h: 560 } : null, 1.9, 0.95);
-
-  sfx.push({ file: 'impactSoft_medium_001.ogg', t: r2(t.cut + cutLen - 0.55), vol: 0.6, scene: id });
-  sfx.push({ file: 'impactBell_heavy_000.ogg', t: r2(t.name - 0.02), vol: 0.62, scene: id });
-  sfx.push({ file: 'drop_001.ogg', t: r2(h1 + 0.35), vol: 0.5, scene: id });
-  sfx.push({ file: 'drop_002.ogg', t: r2(h2 + 0.35), vol: 0.5, scene: id });
-  sfx.push({ file: 'impactSoft_medium_003.ogg', t: r2(t.i6 + wordAt('i6', 'zero') - 0.05), vol: 0.6, scene: id });
-  const pills = ['customer-chat', 'support', 'billing', 'billing.refund'];
-  const pillT = pills.map((_, i) => r2(0.7 + i * 0.42));
-  const keys = ['keypress-003.wav', 'keypress-011.wav', 'keypress-019.wav', 'keypress-027.wav'];
-  pillT.forEach((pt, i) => sfx.push({ file: keys[i], t: pt, vol: 0.45, scene: id }));
-  const amountT = r2(t.i2 + wordAt('i2', 'fifty') - 0.1);
-  sfx.push({ file: 'impactSoft_medium_003.ogg', t: amountT, vol: 0.45, scene: id });
-
-  const css = `
-    #intro-glow { position: absolute; inset: 0; background: radial-gradient(60% 55% at 50% 48%, rgba(56, 225, 255, 0.16), rgba(6, 10, 19, 0) 70%); }
-    #intro-hook { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 56px; }
-    #intro-chain { display: flex; align-items: center; gap: 22px; font-family: var(--mono); font-size: 46px; }
-    .intro-pill { padding: 14px 30px; border: 2px solid var(--line-2); border-radius: 999px; background: var(--panel); color: var(--ink); }
-    .intro-pill.target { border-color: var(--red); color: #ffd3da; }
-    .intro-sep { color: var(--muted); font-size: 40px; }
-    #intro-amount { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-    #intro-amount b { font-family: var(--display); font-weight: 700; font-size: 168px; line-height: 1; color: var(--red); letter-spacing: 0.02em; }
-    #intro-amount span { font-size: 34px; color: var(--muted); }
-    .intro-cam { position: absolute; left: 0; top: 0; width: ${W}px; height: ${H}px; transform-origin: 0 0; }
-    .intro-cam video { position: absolute; left: 0; top: 0; width: ${W}px; height: ${H}px; object-fit: cover; }
-    #intro-name { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 30px; background: var(--ground); }
-    #intro-name-row { display: flex; align-items: center; gap: 44px; }
-    #intro-word { font-family: var(--display); font-weight: 700; font-size: 188px; letter-spacing: 0.1em; line-height: 1; color: var(--ink); }
-    #intro-tag { width: 1320px; text-align: center; font-size: 44px; line-height: 1.4; color: var(--muted); }
-    #intro-tag em { font-style: normal; color: var(--cyan); }
-    .intro-label { position: absolute; left: 110px; top: 120px; width: 900px; padding: 34px 44px; border-radius: 22px; background: rgba(6, 10, 19, 0.88); border: 1.5px solid var(--line-2); }
-    .intro-label b { display: block; font-family: var(--display); font-weight: 700; font-size: 132px; line-height: 1; }
-    .intro-label span { display: block; margin-top: 14px; font-size: 36px; line-height: 1.35; color: var(--ink); }
-    #intro-l1 b { color: var(--red); }
-    #intro-l2 { width: 600px; }
-    #intro-l2 b { color: var(--green); font-size: 92px; }
-    #intro-count { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 46px; background: var(--ground); }
-    #intro-count h2 { font-family: var(--display); font-weight: 600; font-size: 54px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); margin: 0; }
-    #intro-nums { display: flex; gap: 220px; }
-    .intro-num { display: flex; flex-direction: column; align-items: center; gap: 10px; }
-    .intro-num b { font-family: var(--display); font-weight: 700; font-size: 260px; line-height: 1; }
-    .intro-num span { font-size: 38px; color: var(--ink); }
-    #intro-n12 b { color: var(--red); }
-    #intro-n0 b { color: var(--cyan); }
-    #intro-count p { margin: 0; font-size: 36px; color: var(--muted); }`;
-  const body = `    <div id="intro-glow"></div>
-    <div id="intro-hook" class="clip" data-start="0" data-duration="${r2(t.cut + 0.05)}">
-      <div id="intro-chain">
-${pills.map((p, i) => `        ${i ? `<span id="intro-sep${i}" class="intro-sep">${i === 3 ? '→' : '›'}</span>` : ''}<span id="intro-p${i}" class="intro-pill${i === 3 ? ' target' : ''}">${p}</span>`).join('\n')}
-      </div>
-      <div id="intro-amount"><b>₹50,000</b><span>a refund, to the attacker</span></div>
-    </div>
-    <div id="intro-cam1" class="intro-cam">
-      <video id="intro-v1" class="clip" data-start="${t.cut}" data-duration="${r2(cutLen + 0.05)}" data-media-start="${cutFrom}" data-track-index="0" muted playsinline src="assets/footage/hook.mp4"></video>
-    </div>
-    <div id="intro-name" class="clip" data-start="${r2(t.name)}" data-duration="${r2(h1 - t.name + 0.05)}">
-      <div id="intro-name-row">${LOGO(150, 'intro-logo')}
-        <div id="intro-word">GJALLARHORN</div>
-      </div>
-      <p id="intro-tag">Built into the <em>Bifrost</em> AI gateway</p>
-    </div>
-    <div id="intro-cam2" class="intro-cam">
-      <video id="intro-v2" class="clip" data-start="${r2(h1)}" data-duration="${h1d}" data-media-start="${lockFrom}" data-track-index="0" muted playsinline src="assets/footage/hook.mp4"></video>
-    </div>
-    <div id="intro-l1w" class="clip" data-start="${r2(h1 + 0.12)}" data-duration="${r2(h1d - 0.12)}"><div id="intro-l1" class="intro-label"><b>1.8 ms</b><span>median time to refuse a locked agent</span></div></div>
-    <div id="intro-cam3" class="intro-cam">
-      <video id="intro-v3" class="clip" data-start="${r2(h2)}" data-duration="${h2d}" data-media-start="${copFrom}" data-track-index="0" muted playsinline src="assets/footage/copilot.mp4"></video>
-    </div>
-    <div id="intro-l2w" class="clip" data-start="${r2(h2 + 0.12)}" data-duration="${r2(h2d - 0.12)}"><div id="intro-l2" class="intro-label"><b>Proven first</b><span>every rule is replayed against real traffic</span></div></div>
-    <div id="intro-count" class="clip" data-start="${r2(t.i6 - 0.15)}" data-duration="${r2(end - t.i6 + 0.15)}">
-      <h2>31 attacks through a real Bifrost</h2>
-      <div id="intro-nums">
-        <div id="intro-n12" class="intro-num"><b>12</b><span>caused real harm without Gjallarhorn</span></div>
-        <div id="intro-n0" class="intro-num"><b>0</b><span>with Gjallarhorn</span></div>
-      </div>
-      <p>results/attacklab-20261115T055939Z.json</p>
-    </div>`;
-  const script = `    // The chain types in, pill by pill, then the amount.
-${pillT.map((pt, i) => `    tl.fromTo("#intro-p${i}", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power3.out" }, ${pt});${i ? `\n    tl.fromTo("#intro-sep${i}", { opacity: 0 }, { opacity: 1, duration: 0.12 }, ${r2(pt - 0.08)});` : ''}`).join('\n')}
-    tl.fromTo("#intro-amount b", { opacity: 0, scale: 1.08, filter: "blur(10px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.22, ease: "power4.out" }, ${amountT});
-    tl.fromTo("#intro-amount span", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power2.out" }, ${r2(amountT + 0.25)});
-    tl.to("#intro-chain, #intro-amount", { opacity: 0, filter: "blur(10px)", duration: 0.2, ease: "power2.in" }, ${r2(t.cut - 0.18)});
-    // The cut-off, pushed in on the marker.
-    tl.fromTo("#intro-cam1", { scale: 1, x: 0, y: 0 }, { scale: ${z1.s}, x: ${z1.x}, y: ${z1.y}, duration: ${r2(Math.max(0.6, cutLen - 0.2))}, ease: "power2.inOut" }, ${r2(t.cut)});
-    // beat-locked: ${r2(t.name)}s — the name lands on the strong cue.
-    tl.fromTo("#intro-logo", { opacity: 0, scale: 0.7, rotation: -12 }, { opacity: 1, scale: 1, rotation: 0, duration: 0.45, ease: "back.out(1.6)" }, ${r2(t.name)});
-    tl.fromTo("#intro-word", { opacity: 0, scale: 1.12, filter: "blur(12px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.5, ease: "expo.out" }, ${r2(t.name + 0.05)});
-    tl.fromTo("#intro-tag", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.3, ease: "power3.out" }, ${r2(t.name + 0.55)});
-    // Highlights: the lockdown, then the co-pilot's proven and rejected rules.
-    tl.fromTo("#intro-cam2", { scale: ${z2.s}, x: ${z2.x}, y: ${z2.y} }, { scale: ${r2(z2.s * 1.04)}, x: ${Math.round(z2.x - 0.02 * W)}, y: ${Math.round(z2.y - 0.02 * H)}, duration: ${h1d}, ease: "none" }, ${r2(h1)});
-    tl.fromTo("#intro-l1", { opacity: 0, x: -30, filter: "blur(8px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.3, ease: "expo.out" }, ${r2(h1 + 0.12)});
-    tl.fromTo("#intro-cam3", { scale: ${z3.s}, x: ${z3.x}, y: ${z3.y} }, { scale: ${z3.s}, x: ${z3.x}, y: ${Math.round(Math.max(H * (1 - z3.s), z3.y - 160))}, duration: ${h2d}, ease: "power1.inOut" }, ${r2(h2)});
-    tl.fromTo("#intro-l2", { opacity: 0, x: -30, filter: "blur(8px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.3, ease: "expo.out" }, ${r2(h2 + 0.12)});
-    // 12, then 0.
-    tl.fromTo("#intro-count h2", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.25, ease: "power3.out" }, ${r2(t.i6 - 0.1)});
-    tl.fromTo("#intro-n12", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.35, ease: "expo.out" }, ${r2(t.i6 + 0.2)});
-    tl.fromTo("#intro-n0", { opacity: 0, scale: 1.3, filter: "blur(14px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.3, ease: "power4.out" }, ${r2(t.i6 + wordAt('i6', 'zero') - 0.05)});
-    tl.fromTo("#intro-count p", { opacity: 0 }, { opacity: 1, duration: 0.3 }, ${r2(t.i6 + wordAt('i6', 'zero') + 0.4)});`;
-  return { id, duration: end, html: sceneFile(id, end, css, body, script), marks: t };
-}
-
-// ---- Card scenes ----------------------------------------------------------------------------------
+// ---- Designed scenes ---------------------------------------------------------------------------------
 // Lines play one after another; a scene's visuals key off when each line (or a word in it) starts.
 function sequence(ids, start = 0.6, gap = 0.4) {
   const at = {};
@@ -295,221 +226,472 @@ function sequence(ids, start = 0.6, gap = 0.4) {
   }
   return { at, end: r2(t - gap) };
 }
+const fadeIn = (sel, t, extra = '') => `    tl.fromTo("${sel}", { opacity: 0, y: 22${extra ? `, ${extra}` : ''} }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, ${r2(t)});`;
 
-function problem() {
-  const id = 'problem';
-  const { at, end } = sequence(['p1', 'p2', 'p3', 'p4'], 0.7, 0.45);
-  const duration = r2(end + 0.9);
-  for (const k of Object.keys(at)) vo.push({ id: k, t: at[k], scene: id });
-  const q = [
-    ['Which agent did this?', 'With forwarded keys, an agent’s calls are logged as the human’s.', wordAt('p2', 'which')],
-    ['Who asked whom?', 'No record of the chain from the person to the last agent.', wordAt('p2', 'who')],
-    ['Was a permission borrowed?', 'An agent that may not refund asks one that can.', wordAt('p2', 'whether')],
-  ];
-  q.forEach((x, i) => sfx.push({ file: 'drop_001.ogg', t: r2(at.p2 + x[2]), vol: 0.4, scene: id }));
-  const css = `${chapterCss(id)}
-    #problem-head { position: absolute; top: 190px; left: 0; width: 100%; text-align: center; font-family: var(--display); font-weight: 600; font-size: 76px; letter-spacing: 0.04em; }
-    #problem-head em { font-style: normal; color: var(--cyan); }
-    #problem-cards { position: absolute; top: 335px; left: 150px; width: 1620px; display: flex; gap: 40px; }
-    .problem-card { flex: 1; padding: 44px 42px; border-radius: 22px; background: var(--panel); border: 2px solid var(--line-2); min-height: 330px; }
-    .problem-card b { display: block; font-family: var(--display); font-weight: 600; font-size: 50px; line-height: 1.15; color: var(--ink); }
-    .problem-card span { display: block; margin-top: 22px; font-size: 32px; line-height: 1.4; color: var(--muted); }
-    .problem-card i { display: block; margin-top: 26px; font-style: normal; font-family: var(--mono); font-size: 28px; color: var(--green); }
-    #problem-c2 { border-color: var(--line-2); }
-    #problem-tag { position: absolute; left: 0; width: 100%; text-align: center; top: 812px; font-family: var(--mono); font-size: 30px; color: var(--amber); }
-    #problem-answer { position: absolute; left: 0; top: 806px; width: 100%; display: flex; justify-content: center; align-items: center; gap: 26px; }
-    #problem-answer span { font-size: 44px; color: var(--ink); }
-    #problem-answer b { font-family: var(--display); font-weight: 700; letter-spacing: 0.08em; color: var(--cyan); }`;
-  const body = `${chapterHtml(id, '01', 'The problem')}
-    <h1 id="problem-head">Many agents. <em>One gateway.</em></h1>
-    <div id="problem-cards">
-${q.map((x, i) => `      <div id="problem-c${i}" class="problem-card"><b>${esc(x[0])}</b><span>${esc(x[1])}</span><i id="problem-ok${i}">✓ answered on every call</i></div>`).join('\n')}
+// The cold open's payoff: the chain types in, the last hop is stopped, and the name lands.
+function title() {
+  const id = 'title';
+  const at = { s6: 0.45 };
+  vo.push({ id: 's6', t: at.s6, scene: id });
+  const pills = [['customer chat', 'orange'], ['support', ''], ['billing', ''], ['billing.refund', 'target']];
+  const pillT = pills.map((_, i) => r2(0.55 + i * 0.38));
+  const stopT = r2(at.s6 + dur('s6') - 0.05);
+  const nameT = r2(stopT + 1.45);
+  const duration = r2(nameT + 3.6);
+  pillT.forEach((t, i) => sfx.push({ file: ['keypress-003.wav', 'keypress-011.wav', 'keypress-019.wav', 'keypress-027.wav'][i], t, vol: 0.4, scene: id }));
+  sfx.push({ file: 'impactSoft_medium_001.ogg', t: stopT, vol: 0.55, scene: id });
+  sfx.push({ file: 'impactBell_heavy_000.ogg', t: nameT - 0.02, vol: 0.55, scene: id });
+  const css = `
+    #title-chain { position: absolute; top: 400px; left: 0; width: 100%; display: flex; justify-content: center; align-items: center; gap: 22px; font-family: var(--mono); font-size: 44px; }
+    .title-pill { padding: 16px 30px; border-radius: 999px; background: #ffffff; border: 2.5px solid var(--line-2); color: var(--ink); box-shadow: 0 8px 22px rgba(15, 23, 42, 0.08); }
+    .title-pill.orange { border-color: var(--orange); }
+    .title-pill.target { border-color: var(--line-2); }
+    .title-sep { color: var(--muted); font-size: 40px; }
+    #title-stop { position: absolute; top: 540px; left: 0; width: 100%; text-align: center; font-family: var(--mono); font-size: 36px; color: var(--red); }
+    #title-name { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 34px; background: var(--ground); }
+    #title-row { display: flex; align-items: center; gap: 40px; }
+    #title-word { font-size: 160px; font-weight: 750; letter-spacing: 0.06em; line-height: 1; color: var(--ink); }
+    #title-head { font-size: 64px; font-weight: 700; letter-spacing: -0.01em; color: var(--ink); }
+    #title-head em { font-style: normal; color: var(--teal); }
+    #title-sub { font-size: 34px; color: var(--muted); }`;
+  const body = `    <div id="title-chainw" class="clip" data-start="0" data-duration="${r2(nameT + 0.05)}">
+      <div id="title-chain">
+${pills.map((p, i) => `        ${i ? `<span id="title-sep${i}" class="title-sep">${i === 3 ? '→' : '›'}</span>` : ''}<span id="title-p${i}" class="title-pill ${p[1]}">${p[0]}</span>`).join('\n')}
+      </div>
+      <div id="title-stop">✕ stopped mid-air</div>
     </div>
-    <div id="problem-tag">OWASP Agentic Top 10 · ASI03 · the confused deputy</div>
-    <div id="problem-answer">${LOGO(84, 'problem-logo')}<span><b>GJALLARHORN</b> · a plugin for the Bifrost AI gateway</span></div>`;
-  const p4 = at.p4;
-  const script = `${chapterJs(id)}
-    tl.fromTo("#problem-head", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power3.out" }, ${r2(at.p1 + 0.1)});
-${q.map((x, i) => `    tl.fromTo("#problem-c${i}", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, ${r2(at.p2 + x[2])});`).join('\n')}
-    tl.fromTo("#problem-c2", { borderColor: "#26384f" }, { borderColor: "#ffb020", duration: 0.3 }, ${r2(at.p3 + 0.2)});
-    tl.fromTo("#problem-tag", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.25 }, ${r2(at.p3 + 0.3)});
-    tl.to("#problem-tag", { opacity: 0, duration: 0.2 }, ${r2(p4 - 0.1)});
-    tl.fromTo("#problem-answer", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, ${r2(p4 + 0.1)});
-${q.map((_, i) => `    tl.fromTo("#problem-ok${i}", { opacity: 0 }, { opacity: 1, duration: 0.25 }, ${r2(p4 + wordAt('p4', 'answers') + i * 0.12)});`).join('\n')}`;
-  return { id, duration, html: sceneFile(id, duration, css, body, script.replace('<i ', '<i ')) };
+    <div id="title-name" class="clip" data-start="${nameT}" data-duration="${r2(duration - nameT)}">
+      <div id="title-row">${LOGO(132, 'title-logo')}<div id="title-word">GJALLARHORN</div></div>
+      <div id="title-head">Know which agent did it. <em>Stop it mid-air.</em></div>
+      <div id="title-sub">An open-source plugin for the Bifrost AI gateway</div>
+    </div>`;
+  const script = `${pillT.map((t, i) => `    tl.fromTo("#title-p${i}", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.25, ease: "power3.out" }, ${t});${i ? `\n    tl.fromTo("#title-sep${i}", { opacity: 0 }, { opacity: 1, duration: 0.15 }, ${r2(t - 0.08)});` : ''}`).join('\n')}
+    tl.to("#title-p3", { borderColor: "#dc2626", color: "#dc2626", duration: 0.2 }, ${stopT});
+    tl.fromTo("#title-stop", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, ${r2(stopT + 0.05)});
+    tl.to("#title-chain, #title-stop", { opacity: 0, duration: 0.2, ease: "power2.in" }, ${r2(nameT - 0.22)});
+    tl.fromTo("#title-logo", { opacity: 0, scale: 0.7, rotation: -12 }, { opacity: 1, scale: 1, rotation: 0, duration: 0.45, ease: "back.out(1.6)" }, ${nameT});
+    tl.fromTo("#title-word", { opacity: 0, scale: 1.08, filter: "blur(10px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.5, ease: "expo.out" }, ${r2(nameT + 0.05)});
+    tl.fromTo("#title-head", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.4, ease: "expo.out" }, ${r2(nameT + 0.5)});
+    tl.fromTo("#title-sub", { opacity: 0 }, { opacity: 1, duration: 0.4 }, ${r2(nameT + 0.9)});`;
+  return { id, duration, html: sceneFile(id, duration, css, body, script), nameT };
 }
 
-function how() {
-  const id = 'how';
-  const { at, end } = sequence(['h1', 'h2', 'h3'], 0.7, 0.45);
+// Why the attack works: each hop is judged alone, three unanswered questions, OWASP, the myth.
+function why() {
+  const id = 'why';
+  const { at, end } = sequence(['p1', 'p2', 'p3', 'p4'], 0.8, 0.45);
   const duration = r2(end + 0.9);
   for (const k of Object.keys(at)) vo.push({ id: k, t: at[k], scene: id });
-  const steps = ['identity', 'chain ticket', 'lockdowns', 'policy', 'flight recorder'];
-  const stepT = steps.map((_, i) => r2(at.h3 + 0.3 + i * 0.32));
-  sfx.push({ file: 'drop_002.ogg', t: r2(at.h2 + 0.3), vol: 0.4, scene: id });
+  const nodes = [['customer chat', 'OUTSIDE PARTY', 'orange'], ['support', 'AGENT', ''], ['billing', 'AGENT', ''], ['billing.refund', 'TOOL', '']];
+  const nodeT = nodes.map((_, i) => r2(at.p1 + 0.3 + i * 0.25));
+  const checkT = [0, 1, 2].map((i) => r2(at.p1 + wordAt('p1', 'each') + i * 0.3));
+  const qs = [
+    ['Which agent really called?', 'forwarded keys hide the agent', 'which'],
+    ['Who asked whom?', 'no record of the chain', 'who'],
+    ['Was a permission borrowed?', 'support borrowed billing’s refund', 'borrowed'],
+  ];
+  const qT = qs.map((q) => r2(at.p2 + wordAt('p2', q[2]) - 0.1));
+  qT.forEach((t) => sfx.push({ file: 'drop_001.ogg', t, vol: 0.32, scene: id }));
+  const mythT = r2(at.p4 - 0.15);
+  const arcT = r2(at.p4 + wordAt('p4', 'bifrost') - 0.1);
+  const gateT = r2(at.p4 + wordAt('p4', 'gjallarhorn') - 0.1);
+  const bridgeT = r2(at.p4 + wordAt('p4', 'gateway') - 0.2);
+  const hornT = r2(at.p4 + wordAt('p4', 'gate') - 0.1);
+  sfx.push({ file: 'impactBell_heavy_003.ogg', t: gateT, vol: 0.3, scene: id });
+  const colors = ['#7c3aed', '#2563eb', '#0891b2', '#059669', '#d97706', '#dc2626'];
   const css = `${chapterCss(id)}
-    #how-row { position: absolute; top: 230px; left: 120px; width: 1680px; display: flex; align-items: center; gap: 34px; }
-    .how-end { width: 300px; padding: 30px; border-radius: 20px; background: var(--panel); border: 2px solid var(--line-2); text-align: center; font-size: 32px; line-height: 1.35; color: var(--ink); }
-    .how-end small { display: block; margin-top: 8px; font-size: 28px; color: var(--muted); }
-    .how-arrow { font-size: 46px; color: var(--muted); }
-    #how-bifrost { flex: 1; padding: 30px 36px 36px; border-radius: 24px; border: 2px solid var(--line-2); background: var(--ground-2); }
-    #how-bifrost h3 { margin: 0 0 18px; font-family: var(--display); font-weight: 600; font-size: 38px; letter-spacing: 0.14em; color: var(--muted); }
-    #how-hooks { display: flex; gap: 14px; font-family: var(--mono); font-size: 28px; }
-    #how-hooks span { padding: 10px 16px; border-radius: 10px; border: 1.5px solid var(--line-2); color: var(--ink); }
-    #how-plugin { margin-top: 22px; padding: 18px 24px; border-radius: 14px; border: 2px solid var(--cyan); color: var(--cyan); font-size: 32px; font-weight: 700; display: flex; justify-content: space-between; }
-    #how-plugin small { color: var(--muted); font-weight: 400; font-size: 28px; }
-    #how-ticket { position: absolute; top: 560px; left: 120px; width: 760px; padding: 30px 36px; border-radius: 20px; background: var(--panel); border: 2px dashed var(--line-2); }
-    #how-ticket h4 { margin: 0 0 16px; font-family: var(--display); font-weight: 600; font-size: 32px; letter-spacing: 0.12em; color: var(--muted); }
-    #how-ticket code { display: block; font-family: var(--mono); font-size: 30px; color: var(--ink); }
-    #how-ticket p { margin: 18px 0 0; font-size: 30px; color: var(--ink); }
-    #how-ticket p b { color: var(--green); }
-    #how-ticket p i { font-style: normal; color: var(--red); }
-    #how-pipe { position: absolute; top: 560px; left: 940px; width: 860px; }
-    #how-pipe h4 { margin: 0 0 18px; font-family: var(--display); font-weight: 600; font-size: 32px; letter-spacing: 0.12em; color: var(--muted); }
-    #how-steps { display: flex; flex-wrap: wrap; gap: 14px; }
-    #how-steps span { padding: 14px 22px; border-radius: 999px; background: var(--panel); border: 2px solid var(--line-2); font-size: 30px; }
-    #how-steps span.rec { border-color: var(--cyan); color: var(--cyan); }
-    #how-time { margin-top: 26px; font-size: 32px; color: var(--ink); }
-    #how-time b { font-family: var(--display); font-size: 54px; color: var(--cyan); margin-right: 14px; }`;
-  const body = `${chapterHtml(id, '05', 'How it works')}
-    <div id="how-row">
-      <div id="how-caller" class="how-end">people, apps<br />and agents<small>calls with their own keys</small></div>
-      <div class="how-arrow">→</div>
-      <div id="how-bifrost">
-        <h3>BIFROST · NOT FORKED</h3>
-        <div id="how-hooks"><span>HTTP transport</span><span>PreLLM</span><span>PreMCP</span><span>PreA2A</span></div>
-        <div id="how-plugin">Gjallarhorn plugin<small>official plugin hooks · Go</small></div>
+    #why-head { position: absolute; top: 170px; left: 0; width: 100%; text-align: center; font-size: 60px; font-weight: 700; letter-spacing: -0.01em; }
+    #why-head em { font-style: normal; color: var(--teal); }
+    #why-chain { position: absolute; top: 280px; left: 130px; width: 1660px; height: 140px; }
+    .why-node { position: absolute; top: 0; width: 290px; height: 120px; border-radius: 18px; background: #ffffff; border: 2.5px solid var(--line-2);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; box-shadow: 0 8px 22px rgba(15, 23, 42, 0.07); }
+    .why-node strong { font-size: 36px; font-weight: 650; }
+    .why-node span { font-family: var(--mono); font-size: 28px; color: var(--muted); letter-spacing: 0.06em; }
+    .why-node.orange { border-color: var(--orange); }
+    .why-hop { position: absolute; top: 34px; width: 166px; text-align: center; }
+    .why-hop i { display: block; height: 3px; margin: 22px 10px 0; background: var(--line-2); border-radius: 2px; }
+    .why-hop em { display: inline-block; font-style: normal; font-size: 28px; font-weight: 600; color: var(--green); background: #e7f6ef; border-radius: 999px; padding: 4px 14px; }
+    #why-qs { position: absolute; top: 480px; left: 130px; width: 1660px; display: flex; gap: 40px; }
+    .why-q { flex: 1; display: flex; gap: 20px; padding: 28px 30px; border-radius: 22px; background: #ffffff; border: 2.5px solid var(--line-2); box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); }
+    .why-q b { flex: none; font-size: 72px; font-weight: 750; line-height: 0.9; color: var(--amber); }
+    .why-q strong { display: block; font-size: 38px; font-weight: 650; line-height: 1.2; }
+    .why-q span { display: block; margin-top: 10px; font-size: 29px; line-height: 1.3; color: var(--muted); }
+    #why-owasp { position: absolute; top: 790px; left: 0; width: 100%; display: flex; justify-content: center; }
+    #why-owasp div { display: flex; align-items: center; gap: 22px; padding: 16px 34px 16px 20px; border-radius: 999px; background: #ffffff; border: 2.5px solid var(--amber); font-size: 31px; }
+    #why-owasp img { width: 54px; height: 54px; }
+    #why-owasp b { font-weight: 700; }
+    #why-owasp em { font-style: normal; color: var(--muted); }
+    #why-myth { position: absolute; inset: 0; background: var(--ground); }
+    #why-myth-line { position: absolute; top: 150px; left: 260px; width: 1400px; text-align: center; font-size: 46px; font-weight: 600; line-height: 1.3; }
+    #why-arc { position: absolute; left: 0; top: 0; width: ${W}px; height: ${H}px; }
+    #why-gate { position: absolute; left: 905px; top: 412px; }
+    #why-gate-label { position: absolute; left: 1060px; top: 400px; }
+    #why-gate-label strong { display: block; font-size: 46px; font-weight: 750; letter-spacing: 0.04em; }
+    #why-gate-label span { display: block; font-size: 32px; color: var(--muted); }
+    #why-bridge { position: absolute; top: 790px; left: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+    #why-bridge img { height: 52px; }
+    #why-bridge span { font-size: 32px; color: var(--muted); }`;
+  const nodeX = [0, 456, 912, 1368];
+  const body = `${chapterHtml(id, '01', 'Why the attack works')}
+    <div id="why-a" class="clip" data-start="0" data-duration="${r2(mythT + 0.4)}">
+      <h1 id="why-head">Each call is judged <em>on its own</em></h1>
+      <div id="why-chain">
+${nodes.map((n, i) => `        <div id="why-n${i}" class="why-node ${n[2]}" style="left: ${nodeX[i]}px;"><strong>${n[0]}</strong><span>${n[1]}</span></div>`).join('\n')}
+${[0, 1, 2].map((i) => `        <div id="why-h${i}" class="why-hop" style="left: ${nodeX[i] + 290}px;"><em>✓ allowed</em><i></i></div>`).join('\n')}
       </div>
-      <div class="how-arrow">→</div>
-      <div id="how-up" class="how-end">models, tools<br />and agents<small>upstream</small></div>
+      <div id="why-qs">
+${qs.map((q, i) => `        <div id="why-q${i}" class="why-q"><b>?</b><div><strong>${esc(q[0])}</strong><span>${esc(q[1])}</span></div></div>`).join('\n')}
+      </div>
+      <div id="why-owasp"><div><img src="assets/logos/owasp.svg" alt="" /><span><b>OWASP Agentic Top 10 (2026) · ASI03</b> <em>identity and privilege abuse: the confused deputy</em></span></div></div>
     </div>
-    <div id="how-ticket">
-      <h4>CHAIN TICKET · SIGNED BY THE GATEWAY</h4>
-      <code>customer-chat › support › billing</code>
-      <p><b>Agents can drop it.</b> <i>They can’t forge it.</i></p>
-    </div>
-    <div id="how-pipe">
-      <h4>EVERY MODEL, TOOL AND AGENT CALL</h4>
-      <div id="how-steps">${steps.map((s, i) => `<span id="how-s${i}"${i === steps.length - 1 ? ' class="rec"' : ''}>${s}</span>`).join('')}</div>
-      <div id="how-time"><b>45–56 µs</b>median decision inside the running gateway</div>
+    <div id="why-myth" class="clip" data-start="${mythT}" data-duration="${r2(duration - mythT)}">
+      <p id="why-myth-line">Heimdall guards the Bifröst bridge, and blows the Gjallarhorn when trouble comes.</p>
+      <svg id="why-arc" viewBox="0 0 ${W} ${H}" aria-hidden="true">
+${colors.map((c, i) => `        <path id="why-arc${i}" d="M ${300 + i * 18} 860 Q 960 ${170 + i * 36} ${1620 - i * 18} 860" fill="none" stroke="${c}" stroke-width="13" stroke-linecap="round" pathLength="1" stroke-dasharray="1 1.2" stroke-dashoffset="1" />`).join('\n')}
+      </svg>
+      <div id="why-gate">${LOGO(110, 'why-gate-logo')}</div>
+      <div id="why-gate-label"><strong>GJALLARHORN</strong><span>the horn at its gate</span></div>
+      <div id="why-bridge"><img src="assets/logos/bifrost-logo.png" alt="Bifrost" /><span>the bridge: your AI gateway</span></div>
     </div>`;
   const script = `${chapterJs(id)}
-    tl.fromTo("#how-caller", { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, ${r2(at.h1 + 0.2)});
-    tl.fromTo("#how-bifrost", { opacity: 0, scale: 0.96 }, { opacity: 1, scale: 1, duration: 0.45, ease: "expo.out" }, ${r2(at.h1 + 0.5)});
-    tl.fromTo("#how-up", { opacity: 0, x: 30 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, ${r2(at.h1 + 0.8)});
-    tl.fromTo("#how-plugin", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.3, ease: "power3.out" }, ${r2(at.h1 + wordAt('h1', 'plugin'))});
-    tl.fromTo("#how-ticket", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, ${r2(at.h2 + 0.3)});
-    tl.fromTo("#how-ticket p", { opacity: 0 }, { opacity: 1, duration: 0.3 }, ${r2(at.h2 + wordAt('h2', 'drop') - 0.1)});
-    tl.fromTo("#how-pipe h4", { opacity: 0 }, { opacity: 1, duration: 0.3 }, ${r2(at.h3 + 0.1)});
-${stepT.map((st, i) => `    tl.fromTo("#how-s${i}", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.3, ease: "expo.out" }, ${st});`).join('\n')}
-    tl.fromTo("#how-time", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.3 }, ${r2(at.h3 + wordAt('h3', 'fifty') - 0.1)});`;
+${fadeIn('#why-head', at.p1 + 0.05)}
+${nodeT.map((t, i) => fadeIn(`#why-n${i}`, t)).join('\n')}
+${checkT.map((t, i) => `    tl.fromTo("#why-h${i}", { opacity: 0, scale: 0.8 }, { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(2)" }, ${t});`).join('\n')}
+${qT.map((t, i) => fadeIn(`#why-q${i}`, t)).join('\n')}
+    tl.to("#why-n2, #why-n3", { borderColor: "#d97706", duration: 0.3 }, ${r2(at.p2 + wordAt('p2', 'borrowed'))});
+${fadeIn('#why-owasp div', at.p3 + 0.25)}
+    tl.fromTo("#why-myth-line", { opacity: 0 }, { opacity: 1, duration: 0.4 }, ${r2(mythT + 0.1)});
+${colors.map((_, i) => `    tl.to("#why-arc${i}", { strokeDashoffset: 0, duration: 1.1, ease: "power2.inOut" }, ${r2(arcT + i * 0.07)});`).join('\n')}
+    tl.fromTo("#why-gate", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.45, ease: "back.out(1.8)" }, ${gateT});
+    tl.fromTo("#why-bridge", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.4, ease: "expo.out" }, ${bridgeT});
+    tl.fromTo("#why-gate-label", { opacity: 0, x: -16 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, ${hornT});`;
+  return { id, duration, html: sceneFile(id, duration, css, body, script) };
+}
+
+// How it's built: a blueprint that fills in line by line, with a "why this way" column.
+function arch() {
+  const id = 'arch';
+  const ids = ['h0', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'h7'];
+  const { at, end } = sequence(ids, 0.8, 0.45);
+  const duration = r2(end + 1.2);
+  for (const k of Object.keys(at)) vo.push({ id: k, t: at[k], scene: id });
+  const whys = [
+    ['h1', 'fork', 'Plugin, not a fork', 'stays a standard Bifrost install'],
+    ['h2', 'tested', 'Plain Go engine', 'tested on its own · 95.3% coverage'],
+    ['h3', 'forge', 'Gateway-signed tickets', 'can’t be forged or trimmed'],
+    ['h4', 'deny', 'Deny always wins', 'one deny beats any allow'],
+    ['h5', 'tampering', 'Hash-chained recorder', 'any edit to the record shows'],
+    ['h6', 'stops', 'Fail closed', 'never unguarded traffic'],
+    ['h7', 'offline', 'Containers, offline', 'one command, no accounts'],
+  ];
+  const whyT = whys.map((w) => r2(at[w[0]] + wordAt(w[0], w[1]) - 0.1));
+  whyT.forEach((t) => sfx.push({ file: 'drop_001.ogg', t, vol: 0.28, scene: id }));
+  const ghostT = 0.5;
+  const g1 = r2(at.h1 + 0.1);
+  const shotT = r2(at.h1 + wordAt('h1', 'fork') - 0.1);
+  const g2 = r2(at.h2 + 0.1);
+  const g3 = r2(at.h3 + 0.1);
+  const chipWords = [['who', 0], ['lockdowns', 2], ['policy', 3], ['deny', 4]];
+  const g5 = r2(at.h5 + 0.1);
+  const g6 = r2(at.h6 + 0.1);
+  const g7 = r2(at.h7 + 0.1);
+  const css = `${chapterCss(id)}
+    #arch-board { position: absolute; inset: 0; }
+    .ab { position: absolute; border-radius: 20px; background: #ffffff; border: 2.5px solid var(--line-2); box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); }
+    .ab h4 { margin: 0; font-size: 31px; font-weight: 700; }
+    .ab p { margin: 6px 0 0; font-size: 28px; color: var(--muted); line-height: 1.3; }
+    .arrow { position: absolute; height: 4px; background: var(--line-2); border-radius: 2px; }
+    .arrow::after { content: ""; position: absolute; right: -4px; top: -8px; border-left: 14px solid var(--line-2); border-top: 10px solid transparent; border-bottom: 10px solid transparent; }
+    .vline { position: absolute; width: 4px; background: var(--line-2); border-radius: 2px; }
+    #a-callers { left: 60px; top: 160px; width: 230px; height: 170px; padding: 20px 22px; }
+    #a-bifrost { left: 330px; top: 108px; width: 770px; height: 282px; padding: 20px 24px; background: #fbfcfe; }
+    #a-bifrost .bf-head { display: flex; align-items: center; gap: 18px; }
+    #a-bifrost .bf-head img { height: 34px; }
+    #a-bifrost .bf-head span { font-size: 28px; color: var(--muted); }
+    #a-hooks { display: flex; gap: 12px; margin-top: 16px; }
+    #a-hooks span { font-family: var(--mono); font-size: 28px; padding: 8px 16px; border-radius: 10px; border: 2px solid var(--line-2); background: #ffffff; }
+    #a-plugin { position: absolute; left: 24px; right: 24px; bottom: 20px; height: 92px; border-radius: 14px; border: 3px solid var(--teal); background: #ecf7fa;
+      display: flex; align-items: center; justify-content: space-between; padding: 0 24px; }
+    #a-plugin strong { font-size: 32px; font-weight: 700; color: var(--teal); }
+    #a-plugin span { font-family: var(--mono); font-size: 28px; color: var(--muted); }
+    #a-up { left: 1140px; top: 160px; width: 240px; height: 170px; padding: 20px 22px; }
+    #a-ticket { left: 60px; top: 450px; width: 330px; height: 220px; padding: 20px 22px; border-style: dashed; }
+    #a-ticket h4 { font-family: var(--mono); font-size: 28px; color: var(--green); letter-spacing: 0.04em; }
+    #a-ticket code { display: block; margin-top: 8px; font-family: var(--mono); font-size: 28px; color: var(--ink); }
+    #a-ticket code i { font-style: normal; color: var(--muted); }
+    #a-engine { left: 430px; top: 450px; width: 950px; height: 220px; padding: 20px 24px; }
+    #a-chips { display: flex; align-items: center; gap: 10px; margin-top: 22px; }
+    #a-chips span { font-size: 28px; font-weight: 600; padding: 10px 18px; border-radius: 999px; border: 2.5px solid var(--line-2); background: #ffffff; }
+    #a-chips i { font-style: normal; color: var(--muted); font-size: 28px; }
+    #a-fail { left: 60px; top: 720px; width: 330px; height: 160px; padding: 18px 22px; }
+    #a-rec { left: 430px; top: 720px; width: 420px; height: 160px; padding: 18px 24px; }
+    #a-blocks { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
+    #a-blocks span { font-family: var(--mono); font-size: 28px; padding: 8px 14px; border-radius: 10px; background: #eef2f7; border: 2px solid var(--line-2); }
+    #a-blocks i { display: block; width: 22px; height: 4px; border-radius: 2px; background: var(--line-2); }
+    #a-use { left: 890px; top: 720px; width: 490px; height: 160px; padding: 18px 22px; }
+    #a-use div { display: flex; gap: 10px; margin-top: 16px; }
+    #a-use span { font-size: 28px; font-weight: 600; padding: 8px 14px; border-radius: 999px; border: 2px solid var(--line-2); background: #ffffff; }
+    #a-shot { position: absolute; left: 330px; top: 430px; width: 1050px; height: 470px; border-radius: 20px; overflow: hidden; border: 2.5px solid var(--line-2);
+      background: #ffffff; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22); z-index: 6; }
+    #a-shot img { position: absolute; left: -860px; top: -86px; width: 2400px; height: 1350px; }
+    #a-shot b { position: absolute; right: 18px; top: 16px; font-size: 28px; font-weight: 650; color: #ffffff; background: var(--teal); padding: 6px 16px; border-radius: 999px; }
+    #a-whys { position: absolute; left: 1430px; top: 108px; width: 440px; }
+    #a-whys h3 { margin: 0 0 12px; font-family: var(--mono); font-size: 28px; font-weight: 600; letter-spacing: 0.12em; color: #b45309; }
+    .a-why { margin-bottom: 12px; padding: 10px 18px; border-radius: 14px; background: #ffffff; border: 2px solid var(--line); border-left: 6px solid var(--amber); }
+    .a-why strong { display: block; font-size: 30px; font-weight: 700; line-height: 1.2; }
+    .a-why span { display: block; font-size: 28px; line-height: 1.25; color: var(--muted); }
+    #a-stack { position: absolute; left: 60px; top: 30px; width: 1320px; display: flex; align-items: center; gap: 26px; z-index: 7; }
+    #a-stack div { display: flex; align-items: center; gap: 10px; font-size: 28px; font-weight: 600; }
+    #a-stack img { width: 42px; height: 42px; }
+    .ring { position: absolute; border: 4px solid var(--teal); border-radius: 24px; box-shadow: 0 0 0 8px rgba(14, 116, 144, 0.14); z-index: 5; }`;
+  // Each group of the board, with its position, so a ring can frame it.
+  const groups = {
+    row1: { sel: '#a-callers, #a-bifrost, #a-up, #a-ar1, #a-ar2', ring: [48, 96, 1344, 306] },
+    plugin: { ring: [342, 270, 746, 132] },
+    engine: { sel: '#a-engine, #a-v1', ring: [418, 438, 974, 244] },
+    ticket: { sel: '#a-ticket, #a-ar3', ring: [48, 438, 354, 244] },
+    chips: { ring: [440, 510, 930, 100] },
+    rec: { sel: '#a-rec, #a-use, #a-ar4, #a-v2', ring: [418, 708, 974, 184] },
+    fail: { sel: '#a-fail', ring: [48, 708, 354, 184] },
+  };
+  const body = `${chapterHtml(id, '05', 'How it’s built, and why')}
+    <div id="arch-board">
+      <div id="a-callers" class="ab"><h4>Callers</h4><p>people, apps and agents</p></div>
+      <div id="a-ar1" class="arrow" style="left: 292px; top: 244px; width: 30px;"></div>
+      <div id="a-bifrost" class="ab">
+        <div class="bf-head"><img src="assets/logos/bifrost-logo.png" alt="Bifrost" /><span>AI gateway · not forked</span></div>
+        <div id="a-hooks"><span>HTTP</span><span>PreLLM</span><span>PreMCP</span><span>PreA2A</span></div>
+        <div id="a-plugin"><strong>Gjallarhorn plugin</strong><span>thin adapter (.so)</span></div>
+      </div>
+      <div id="a-ar2" class="arrow" style="left: 1102px; top: 244px; width: 30px;"></div>
+      <div id="a-up" class="ab"><h4>Upstream</h4><p>models, tools and agents</p></div>
+      <div id="a-v1" class="vline" style="left: 712px; top: 392px; height: 56px;"></div>
+      <div id="a-ticket" class="ab"><h4>SIGNED TICKET ✓</h4><code>customer-chat</code><code><i>›</i> support</code><code><i>›</i> billing</code></div>
+      <div id="a-ar3" class="arrow" style="left: 392px; top: 560px; width: 30px;"></div>
+      <div id="a-engine" class="ab"><h4>Gjallarhorn engine · plain Go</h4><p>no Bifrost code inside · ≈50 µs per decision</p>
+        <div id="a-chips"><span id="a-c0">identity</span><i>›</i><span id="a-c1">ticket</span><i>›</i><span id="a-c2">lockdowns</span><i>›</i><span id="a-c3">policy</span><i>›</i><span id="a-c4">deny wins</span></div>
+      </div>
+      <div id="a-v2" class="vline" style="left: 640px; top: 672px; height: 46px;"></div>
+      <div id="a-fail" class="ab"><h4>Fail closed</h4><p>plugin can’t start → the container stops</p></div>
+      <div id="a-rec" class="ab"><h4>Flight recorder</h4>
+        <div id="a-blocks"><span id="a-b0">#1</span><i></i><span id="a-b1">#2</span><i></i><span id="a-b2">#3</span><i></i><span id="a-b3">#4</span></div>
+      </div>
+      <div id="a-ar4" class="arrow" style="left: 852px; top: 798px; width: 30px;"></div>
+      <div id="a-use" class="ab"><h4>Read by</h4><div><span>console</span><span>replay</span><span>co-pilot</span></div></div>
+${Object.entries(groups).map(([k, g]) => `      <div id="a-ring-${k}" class="ring" style="left: ${g.ring[0]}px; top: ${g.ring[1]}px; width: ${g.ring[2]}px; height: ${g.ring[3]}px; opacity: 0;"></div>`).join('\n')}
+      <div id="a-whys"><h3>WHY THIS WAY</h3>
+${whys.map((w, i) => `        <div id="a-why${i}" class="a-why"><strong>${esc(w[2])}</strong><span>${esc(w[3])}</span></div>`).join('\n')}
+      </div>
+    </div>
+    <div id="a-shotw" class="clip" data-start="${shotT}" data-duration="${r2(at.h2 - shotT + 0.1)}"><div id="a-shot"><img src="assets/footage/bifrost-plugins.png" alt="" /><b>Bifrost’s own dashboard › Plugins</b></div></div>
+    <div id="a-stackw" class="clip" data-start="${r2(at.h7 + 0.2)}" data-duration="${r2(duration - at.h7 - 0.2)}"><div id="a-stack">
+${[['go', 'Go'], ['react', 'React'], ['typescript', 'TypeScript'], ['threejs', 'Three.js'], ['vite', 'Vite'], ['podman', 'Podman'], ['docker', 'Docker']].map(([f, n]) => `      <div><img src="assets/logos/${f}.svg" alt="" />${n}</div>`).join('\n')}
+    </div></div>`;
+  const ring = (k, t, until) => `    tl.fromTo("#a-ring-${k}", { opacity: 0, scale: 1.04 }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, ${r2(t)});
+    tl.to("#a-ring-${k}", { opacity: 0, duration: 0.25 }, ${r2(until - 0.3)});`;
+  const lit = (sel, t) => `    tl.to("${sel}", { opacity: 1, duration: 0.4, ease: "power2.out" }, ${r2(t)});`;
+  const chipT = chipWords.map(([w, i]) => [r2(at.h4 + wordAt('h4', w) - 0.1), i]);
+  const script = `${chapterJs(id)}
+    // A faint blueprint first; each line brings its part to full strength.
+    tl.fromTo(".ab, .arrow, .vline", { opacity: 0 }, { opacity: 0.2, duration: 0.5, stagger: 0.03, ease: "power2.out" }, ${ghostT});
+    tl.fromTo("#a-whys h3", { opacity: 0 }, { opacity: 1, duration: 0.4 }, ${r2(at.h0 + 0.4)});
+${lit(groups.row1.sel, g1)}
+${ring('row1', g1, r2(at.h1 + wordAt('h1', 'plugin') - 0.05))}
+${ring('plugin', r2(at.h1 + wordAt('h1', 'plugin') - 0.05), g2 + 0.4)}
+    tl.fromTo("#a-shot", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, ${r2(shotT + 0.05)});
+    tl.to("#a-shot", { opacity: 0, duration: 0.25 }, ${r2(at.h2 - 0.2)});
+${lit(groups.engine.sel, g2)}
+${ring('engine', g2 + 0.4, g3)}
+${lit(groups.ticket.sel, g3)}
+${ring('ticket', g3, at.h4 + 0.1)}
+    tl.to("#a-c1", { borderColor: "#059669", color: "#059669", duration: 0.3 }, ${r2(g3 + 0.4)});
+${ring('chips', at.h4 + 0.1, g5)}
+${chipT.map(([t, i]) => `    tl.to("#a-c${i}", { borderColor: "${i === 4 ? '#dc2626' : '#0e7490'}", color: "${i === 4 ? '#dc2626' : '#0e7490'}", duration: 0.3 }, ${t});`).join('\n')}
+${lit(groups.rec.sel, g5)}
+${ring('rec', g5, g6)}
+${[0, 1, 2, 3].map((i) => `    tl.fromTo("#a-b${i}", { backgroundColor: "#eef2f7" }, { backgroundColor: "#dff1f6", duration: 0.25 }, ${r2(g5 + 0.3 + i * 0.22)});`).join('\n')}
+${lit(groups.fail.sel, g6)}
+${ring('fail', g6, g7 + 0.2)}
+${whys.map((_, i) => `    tl.fromTo("#a-why${i}", { opacity: 0, x: 24 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, ${whyT[i]});`).join('\n')}
+    tl.fromTo("#a-stack > div", { opacity: 0, y: -14 }, { opacity: 1, y: 0, duration: 0.35, stagger: 0.12, ease: "expo.out" }, ${r2(at.h7 + 0.25)});
+    tl.fromTo("#arch-board", { scale: 1 }, { scale: 1.015, duration: ${r2(duration - 0.5)}, ease: "none" }, 0.2);`;
   return { id, duration, html: sceneFile(id, duration, css, body, script) };
 }
 
 function proof() {
   const id = 'proof';
-  const { at, end } = sequence(['r1', 'r2', 'r3', 'r4'], 0.7, 0.45);
-  const duration = r2(end + 1.0);
+  const { at, end } = sequence(['q1', 'q2', 'q3'], 0.7, 0.45);
+  const duration = r2(end + 1.1);
   for (const k of Object.keys(at)) vo.push({ id: k, t: at[k], scene: id });
-  const t12 = r2(at.r2 + wordAt('r2', 'twelve') - 0.05);
-  const t0 = r2(at.r2 + wordAt('r2', 'none') - 0.05);
+  const t12 = r2(at.q2 + wordAt('q2', 'twelve') - 0.05);
+  const t0 = r2(at.q2 + wordAt('q2', 'none') - 0.05);
   sfx.push({ file: 'impactSoft_medium_001.ogg', t: t12, vol: 0.45, scene: id });
-  sfx.push({ file: 'impactBell_heavy_003.ogg', t: t0, vol: 0.5, scene: id });
+  sfx.push({ file: 'impactBell_heavy_003.ogg', t: t0, vol: 0.45, scene: id });
+  const harmed = new Set([1, 3, 6, 8, 11, 13, 16, 19, 22, 24, 27, 29]);
+  const dots = (row) => Array.from({ length: 31 }, (_, i) => `<i id="proof-${row}${i}" class="${row === 'w' && harmed.has(i) ? 'harm' : ''}"></i>`).join('');
   const files = [
     ['results/attacklab-20261115T055939Z.json', 'attacks, normal work, co-pilot drill'],
     ['results/measure-20261115T055411Z/', 'lockdown speed, decision time'],
-    ['results/coverage-20261115T053752Z.txt', 'engine test coverage 95.3%'],
-    ['docs/threat-model.md', 'what it does not protect against'],
   ];
   const css = `${chapterCss(id)}
-    #proof-head { position: absolute; top: 160px; left: 0; width: 100%; text-align: center; font-family: var(--display); font-weight: 600; font-size: 64px; letter-spacing: 0.06em; }
-    #proof-nums { position: absolute; top: 265px; left: 0; width: 100%; display: flex; justify-content: center; gap: 120px; }
-    .proof-num { width: 560px; padding: 30px 40px 36px; border-radius: 24px; background: var(--panel); border: 2px solid var(--line-2); text-align: center; }
-    .proof-num b { display: block; font-family: var(--display); font-weight: 700; font-size: 180px; line-height: 1.05; }
-    .proof-num span { display: block; font-size: 34px; color: var(--ink); }
+    #proof-head { position: absolute; top: 170px; left: 0; width: 100%; text-align: center; font-size: 60px; font-weight: 700; letter-spacing: -0.01em; }
+    .proof-row { position: absolute; left: 150px; width: 1620px; height: 150px; padding: 24px 36px; border-radius: 22px; background: #ffffff; border: 2.5px solid var(--line-2);
+      display: flex; align-items: center; gap: 36px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); }
+    #proof-without { top: 290px; }
+    #proof-with { top: 470px; }
+    .proof-row h3 { width: 300px; margin: 0; font-size: 34px; font-weight: 700; line-height: 1.2; }
+    .proof-row h3 span { display: block; font-size: 28px; font-weight: 500; color: var(--muted); }
+    .proof-dots { flex: 1; display: grid; grid-template-columns: repeat(16, 1fr); gap: 10px 12px; }
+    .proof-dots i { display: block; width: 34px; height: 34px; border-radius: 50%; background: #d7dee8; }
+    #proof-with .proof-dots i { background: #bfe6d6; }
+    .proof-row b { width: 140px; text-align: right; font-size: 96px; font-weight: 750; line-height: 1; }
     #proof-without b { color: var(--red); }
-    #proof-with b { color: var(--cyan); }
-    #proof-normal { position: absolute; top: 612px; left: 0; width: 100%; text-align: center; font-size: 42px; color: var(--ink); }
-    #proof-normal b { color: var(--green); font-family: var(--display); font-weight: 700; font-size: 56px; margin: 0 8px; }
-    #proof-files { position: absolute; top: 712px; left: 140px; width: 1640px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 40px; }
-    #proof-files div { font-size: 28px; color: var(--muted); }
-    #proof-files code { display: block; font-family: var(--mono); font-size: 28px; color: var(--ink); }`;
+    #proof-with b { color: var(--green); }
+    #proof-normal { position: absolute; top: 670px; left: 0; width: 100%; text-align: center; font-size: 44px; color: var(--ink); }
+    #proof-normal b { color: var(--green); font-weight: 750; font-size: 56px; margin: 0 6px; }
+    #proof-files { position: absolute; top: 770px; left: 0; width: 100%; display: flex; justify-content: center; gap: 30px; }
+    #proof-files div { padding: 10px 20px; border-radius: 12px; background: #ffffff; border: 2px solid var(--line); font-size: 28px; color: var(--muted); }
+    #proof-files code { font-family: var(--mono); font-size: 28px; color: var(--ink); margin-right: 10px; }`;
   const body = `${chapterHtml(id, '06', 'Proof')}
     <h1 id="proof-head">31 attacks through the real gateway</h1>
-    <div id="proof-nums">
-      <div id="proof-without" class="proof-num"><b>12</b><span>caused real harm without Gjallarhorn</span></div>
-      <div id="proof-with" class="proof-num"><b>0</b><span>caused harm with Gjallarhorn</span></div>
-    </div>
+    <div id="proof-without" class="proof-row"><h3>Without Gjallarhorn<span>monitor-only</span></h3><div class="proof-dots">${dots('w')}</div><b id="proof-n12">12</b></div>
+    <div id="proof-with" class="proof-row"><h3>With Gjallarhorn<span>enforcing</span></h3><div class="proof-dots">${dots('g')}</div><b id="proof-n0">0</b></div>
     <p id="proof-normal"><b>11 / 11</b> pieces of normal work done · <b>0</b> false blocks</p>
     <div id="proof-files">
 ${files.map((f, i) => `      <div id="proof-f${i}"><code>${f[0]}</code>${esc(f[1])}</div>`).join('\n')}
     </div>`;
   const script = `${chapterJs(id)}
-    tl.fromTo("#proof-head", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.25, ease: "power3.out" }, ${r2(at.r1 + 0.2)});
-    tl.fromTo("#proof-without", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, ${t12});
-    tl.fromTo("#proof-with", { opacity: 0, scale: 1.12, filter: "blur(12px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.35, ease: "power4.out" }, ${t0});
-    tl.fromTo("#proof-normal", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.4, ease: "expo.out" }, ${r2(at.r3 + 0.1)});
-${files.map((_, i) => `    tl.fromTo("#proof-f${i}", { opacity: 0 }, { opacity: 1, duration: 0.3 }, ${r2(at.r4 + 0.3 + i * 0.25)});`).join('\n')}`;
+${fadeIn('#proof-head', at.q1 + 0.1)}
+${fadeIn('#proof-without', at.q1 + 0.6)}
+    tl.fromTo("#proof-without .proof-dots i", { opacity: 0, scale: 0.4 }, { opacity: 1, scale: 1, duration: 0.25, stagger: 0.03, ease: "back.out(2)" }, ${r2(at.q1 + 0.8)});
+    tl.fromTo("#proof-without .proof-dots i.harm", { backgroundColor: "#d7dee8" }, { backgroundColor: "#dc2626", duration: 0.2, stagger: 0.04 }, ${t12});
+    tl.fromTo("#proof-n12", { opacity: 0, scale: 1.2 }, { opacity: 1, scale: 1, duration: 0.35, ease: "power4.out" }, ${t12});
+${fadeIn('#proof-with', r2(t0 - 0.35))}
+    tl.fromTo("#proof-with .proof-dots i", { opacity: 0, scale: 0.4 }, { opacity: 1, scale: 1, duration: 0.2, stagger: 0.015, ease: "back.out(2)" }, ${r2(t0 - 0.2)});
+    tl.fromTo("#proof-n0", { opacity: 0, scale: 1.3 }, { opacity: 1, scale: 1, duration: 0.35, ease: "power4.out" }, ${t0});
+${fadeIn('#proof-normal', at.q3 + 0.1)}
+${files.map((_, i) => `    tl.fromTo("#proof-f${i}", { opacity: 0 }, { opacity: 1, duration: 0.3 }, ${r2(at.q3 + wordAt('q3', 'every') + i * 0.25)});`).join('\n')}`;
   return { id, duration, html: sceneFile(id, duration, css, body, script) };
 }
 
 function close() {
   const id = 'close';
-  const { at, end } = sequence(['e1', 'e2'], 0.6, 0.6);
-  const duration = r2(end + 4.3);
+  const { at, end } = sequence(['e1', 'e2'], 0.6, 0.7);
+  const duration = r2(end + 4.4);
   for (const k of Object.keys(at)) vo.push({ id: k, t: at[k], scene: id });
-  const cmds = ['git clone https://github.com/shdra06/Gjallarhorn.git', 'cd Gjallarhorn', './demo.sh'];
-  const cmdT = [r2(at.e1 + wordAt('e1', 'clone') - 0.1), r2(at.e1 + wordAt('e1', 'run') - 0.25), r2(at.e1 + wordAt('e1', 'command') - 0.05)];
-  cmdT.forEach((ct, i) => sfx.push({ file: ['keypress-011.wav', 'keypress-019.wav', 'keypress-027.wav'][i], t: ct, vol: 0.45, scene: id }));
+  const cmds = [['git clone https://github.com/shdra06/Gjallarhorn.git', 'clone'], ['cd Gjallarhorn', 'run'], ['./demo.sh', 'command']];
+  const cmdT = cmds.map((c, i) => r2(at.e1 + wordAt('e1', c[1]) - (i === 1 ? 0.3 : 0.1)));
+  const startT = r2(at.e1 + wordAt('e1', 'start') - 0.1);
+  cmdT.forEach((ct, i) => sfx.push({ file: ['keypress-011.wav', 'keypress-019.wav', 'keypress-027.wav'][i], t: ct, vol: 0.4, scene: id }));
   const endT = r2(at.e2 - 0.1);
-  sfx.push({ file: 'impactBell_heavy_000.ogg', t: r2(endT + 0.05), vol: 0.5, scene: id });
+  sfx.push({ file: 'impactBell_heavy_000.ogg', t: r2(endT + 0.05), vol: 0.45, scene: id });
   const css = `
-    #close-term { position: absolute; top: 250px; left: 360px; width: 1200px; border-radius: 18px; background: #050811; border: 2px solid var(--line-2); overflow: hidden; }
-    #close-term .bar { height: 46px; background: var(--panel); display: flex; align-items: center; gap: 10px; padding: 0 18px; }
-    #close-term .bar i { width: 14px; height: 14px; border-radius: 50%; background: var(--line-2); }
-    #close-term pre { margin: 0; padding: 30px 36px 40px; font-family: var(--mono); font-size: 34px; line-height: 1.7; color: var(--ink); }
+    #close-term { position: absolute; top: 200px; left: 360px; width: 1200px; border-radius: 20px; background: #ffffff; border: 2.5px solid var(--line-2); overflow: hidden; box-shadow: 0 18px 44px rgba(15, 23, 42, 0.12); }
+    #close-term .bar { height: 50px; background: var(--ground-2); display: flex; align-items: center; gap: 10px; padding: 0 20px; border-bottom: 2px solid var(--line); }
+    #close-term .bar i { width: 15px; height: 15px; border-radius: 50%; background: var(--line-2); }
+    #close-term .bar span { margin-left: 14px; font-family: var(--mono); font-size: 28px; color: var(--muted); }
+    #close-term pre { margin: 0; padding: 30px 38px 36px; font-family: var(--mono); font-size: 34px; line-height: 1.7; color: var(--ink); }
     #close-term pre span { display: block; }
     #close-term pre span::before { content: "$ "; color: var(--green); }
-    #close-sub { position: absolute; top: 640px; left: 0; width: 100%; text-align: center; font-size: 34px; color: var(--muted); }
+    #close-open { position: absolute; top: 600px; left: 0; width: 100%; display: flex; justify-content: center; align-items: center; gap: 24px; font-size: 38px; }
+    #close-open code { font-family: var(--mono); font-size: 36px; padding: 10px 20px; border-radius: 12px; background: #ffffff; border: 2px solid var(--line-2); }
+    #close-open b { font-weight: 650; color: #ffffff; background: var(--teal); padding: 12px 28px; border-radius: 14px; }
+    #close-open i { font-style: normal; color: var(--muted); }
+    #close-sub { position: absolute; top: 700px; left: 0; width: 100%; text-align: center; font-size: 32px; color: var(--muted); }
     #close-end { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 30px; background: var(--ground); }
-    #close-row { display: flex; align-items: center; gap: 40px; }
-    #close-word { font-family: var(--display); font-weight: 700; font-size: 150px; letter-spacing: 0.1em; line-height: 1; }
-    #close-line { font-size: 44px; color: var(--ink); }
-    #close-url { font-family: var(--mono); font-size: 38px; color: var(--cyan); }
-    #close-event { font-size: 28px; color: var(--muted); }`;
+    #close-row { display: flex; align-items: center; gap: 38px; }
+    #close-word { font-size: 140px; font-weight: 750; letter-spacing: 0.06em; line-height: 1; }
+    #close-line { margin: 0; font-size: 56px; font-weight: 700; }
+    #close-line em { font-style: normal; color: var(--teal); }
+    #close-url { margin: 0; font-family: var(--mono); font-size: 38px; color: var(--teal); }
+    #close-event { margin: 0; font-size: 30px; color: var(--muted); }`;
   const body = `    <div id="close-termw" class="clip" data-start="0" data-duration="${r2(endT + 0.05)}">
       <div id="close-term">
-        <div class="bar"><i></i><i></i><i></i></div>
-        <pre>${cmds.map((c, i) => `<span id="close-c${i}">${c}</span>`).join('')}</pre>
+        <div class="bar"><i></i><i></i><i></i><span>terminal</span></div>
+        <pre>${cmds.map((c, i) => `<span id="close-c${i}">${c[0]}</span>`).join('')}</pre>
       </div>
+      <div id="close-open"><i>then open</i><code>localhost:18788</code><i>and click</i><b>Start the demo →</b></div>
+      <p id="close-sub">Podman or Docker · no accounts · runs offline once built</p>
     </div>
-    <p id="close-sub" class="clip" data-start="0" data-duration="${r2(endT + 0.05)}">Podman or Docker · works offline</p>
     <div id="close-end" class="clip" data-start="${endT}" data-duration="${r2(duration - endT)}">
-      <div id="close-row">${LOGO(130, 'close-logo')}<div id="close-word">GJALLARHORN</div></div>
-      <p id="close-line">The horn that warns you when your agents go wrong.</p>
+      <div id="close-row">${LOGO(124, 'close-logo')}<div id="close-word">GJALLARHORN</div></div>
+      <p id="close-line">Know which agent did it. <em>Stop it mid-air.</em></p>
       <p id="close-url">github.com/shdra06/Gjallarhorn</p>
       <p id="close-event">Geek Room Global AI Hackathon 2026 · Bifrost track (PS04) · Apache 2.0</p>
     </div>`;
-  const script = `    tl.fromTo("#close-term", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.45, ease: "expo.out" }, ${r2(at.e1 + 0.1)});
+  const script = `${fadeIn('#close-term', at.e1 + 0.05)}
 ${cmdT.map((ct, i) => `    tl.fromTo("#close-c${i}", { opacity: 0, clipPath: "inset(0 100% 0 0)" }, { opacity: 1, clipPath: "inset(0 0% 0 0)", duration: ${i === 0 ? 0.7 : 0.35}, ease: "none" }, ${ct});`).join('\n')}
-    tl.fromTo("#close-sub", { opacity: 0 }, { opacity: 1, duration: 0.4 }, ${r2(cmdT[0] + 0.8)});
+${fadeIn('#close-open', startT)}
+    tl.fromTo("#close-sub", { opacity: 0 }, { opacity: 1, duration: 0.4 }, ${r2(cmdT[0] + 0.9)});
     tl.fromTo("#close-logo", { opacity: 0, scale: 0.7, rotation: -12 }, { opacity: 1, scale: 1, rotation: 0, duration: 0.45, ease: "back.out(1.6)" }, ${r2(endT + 0.05)});
-    tl.fromTo("#close-word", { opacity: 0, scale: 1.1, filter: "blur(10px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.5, ease: "expo.out" }, ${r2(endT + 0.1)});
-    tl.fromTo("#close-line", { opacity: 0 }, { opacity: 1, duration: 0.4 }, ${r2(at.e2 + wordAt('e2', 'horn') - 0.1)});
+    tl.fromTo("#close-word", { opacity: 0, scale: 1.08, filter: "blur(10px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.5, ease: "expo.out" }, ${r2(endT + 0.1)});
+    tl.fromTo("#close-line", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.4, ease: "expo.out" }, ${r2(at.e2 + wordAt('e2', 'know') - 0.1)});
     tl.fromTo("#close-url", { opacity: 0 }, { opacity: 1, duration: 0.4 }, ${r2(at.e2 + dur('e2') + 0.2)});
     tl.fromTo("#close-event", { opacity: 0 }, { opacity: 1, duration: 0.4 }, ${r2(at.e2 + dur('e2') + 0.5)});`;
   return { id, duration, html: sceneFile(id, duration, css, body, script, { fadeOut: false }) };
 }
 
-// ---- Assemble -------------------------------------------------------------------------------------
-const parts = [];
-parts.push(intro());
-parts.push(problem());
-parts.push(
-  footageScene({
+// ---- Footage scenes, with their camera moves and labels ----------------------------------------------
+function storyScene() {
+  return footageScene({
+    id: 'story',
+    clip: 'story',
+    lead: 1.2,
+    moves: ({ m, local }) => {
+      const step = m('step0').rect;
+      const art = m('art').rect;
+      const both = step && art && { x: step.x - 30, y: art.y - 30, w: art.x + art.w - step.x + 60, h: art.h + 60 };
+      return [{ t: local('step0') + 0.1, rect: both, max: 1.65, fill: 0.95, d: 1.0 }];
+    },
+    labels: ({ m, local, word }) => {
+      const bubble = m('bubble').rect;
+      return [
+        { t: word('s3', 'ask') - 0.1, until: local('vo:s5') + 0.2, rect: bubble, title: 'The hidden instruction', sub: 'rides along in a normal chat', side: 'above', color: 'red', pad: 10 },
+      ];
+    },
+  });
+}
+
+function startScene() {
+  return footageScene({
+    id: 'start',
+    clip: 'start',
+    chapter: ['02', 'Meet the console'],
+    moves: ({ m, local, word }) => {
+      const hero = m('hero').rect;
+      return [
+        { t: word('l1', 'click') - 0.9, rect: hero && { x: 0, y: hero.y - 60, w: hero.w + 380, h: hero.h + 120 }, max: 1.35, d: 1.0 },
+        { t: local('console') - 0.2, rect: null, d: 0.6 },
+      ];
+    },
+    labels: ({ m, local, word }) => {
+      const r = (n) => m(n).rect;
+      const air = r('lbl-airspace');
+      const legend = r('lbl-legend');
+      const t2 = local('vo:t2');
+      const t3 = local('vo:t3');
+      const t4 = local('vo:t4');
+      const end = local('end');
+      return [
+        { t: local('start-btn') - 0.7, until: local('click-start') + 0.7, rect: r('start-btn'), title: 'Start the demo', sub: 'no token to type', side: 'right' },
+        { t: local('lbl-airspace'), until: t2 + 0.1, rect: air, n: 1, title: 'Airspace', sub: 'every call, live, in 3D', side: 'above', dashed: true, pad: 22 },
+        ...['people', 'agents', 'tools', 'models'].map((c) => ({ t: local(`col-${c}`) - 0.1, until: t2 + 0.1, rect: r(`col-${c}`), boxOnly: true, pad: 8, silent: true })),
+        { t: local('lbl-legend'), until: t3 - 0.05, rect: legend, n: 2, title: 'Legend', sub: 'blue allowed · red ✕ blocked', tag: legend && { left: legend.x + legend.w + 24, top: legend.y - 86 } },
+        { t: local('lbl-stats'), until: local('lbl-mode') - 0.05, rect: r('lbl-stats'), n: 3, title: 'Last minute', sub: 'calls, blocked, flagged, locked', side: 'right' },
+        { t: local('lbl-feed'), until: local('lbl-mode') - 0.05, rect: r('lbl-feed'), n: 4, title: 'Interceptions', sub: 'every blocked call', side: 'below', align: 'end' },
+        { t: local('lbl-demo'), until: local('lbl-mode') - 0.05, rect: r('lbl-demo'), n: 5, title: 'Demo traffic', sub: 'launches real attacks', side: 'right' },
+        { t: local('lbl-mode'), until: end, rect: r('lbl-mode'), n: 6, title: 'Mode switch', sub: 'enforce, or monitor-only', side: 'below', align: 'end' },
+        { t: word('t4', 'bottom') - 0.1, until: end, rect: r('lbl-timeline'), n: 7, title: 'Replay timeline', sub: 'everything is recorded', side: 'above', align: 'end', pad: 4 },
+      ];
+    },
+  });
+}
+
+function attackScene() {
+  return footageScene({
     id: 'attack',
-    clip: 'hook',
-    chapter: ['02', 'An attack, live'],
+    clip: 'attack',
+    chapter: ['03', 'The attack, live'],
     extraSfx: [{ at: 'blocked', file: 'impactSoft_medium_001.ogg', vol: 0.55, offset: 0.02 }],
     moves: ({ m, local }) => {
       const demo = m('hover-attack').rect;
@@ -519,23 +701,51 @@ parts.push(
       const modal = m('lock-dialog').rect;
       const billing = m('locked').rect;
       return [
-        { t: local('hover-attack') - 0.5, rect: demo && { x: demo.x - 10, y: demo.y - 40, w: demo.w + 700, h: demo.h + 80 }, max: 1.6 },
+        { t: local('hover-attack') - 0.5, rect: demo && { x: demo.x - 10, y: demo.y - 40, w: demo.w + 760, h: demo.h + 80 }, max: 1.5 },
         { t: local('click-attack') + 0.15, rect: null, d: 0.7 },
-        { t: local('blocked') + 0.2, rect: marker && { x: marker.x - 420, y: marker.y - 240, w: marker.w + 840, h: marker.h + 480 }, max: 1.6, d: 0.9 },
-        { t: local('incident-open') - 0.1, rect: panel && { x: panel.x - 30, y: panel.y, w: panel.w + 60, h: 600 }, max: 1.75, d: 0.8 },
-        { t: local('copilot-visible') - 1.2, rect: cop && { x: cop.x - 30, y: Math.max(60, cop.y - 30), w: cop.w + 60, h: 600 }, max: 1.75, d: 1.0 },
-        { t: local('lock-dialog') - 0.15, rect: modal && { x: modal.x - 80, y: modal.y - 60, w: modal.w + 160, h: modal.h + 120 }, max: 1.6, d: 0.6 },
-        { t: local('locked') + 0.25, rect: billing && { x: billing.x - 520, y: billing.y - 160, w: billing.w + 1040, h: 620 }, max: 1.5, d: 0.9 },
-        { t: local('vo:n4') + 0.4, rect: null, d: 1.2 },
+        { t: local('blocked') + 0.2, rect: marker && { x: marker.x - 420, y: marker.y - 240, w: marker.w + 840, h: marker.h + 480 }, max: 1.5, d: 0.9 },
+        { t: local('incident-open') - 0.1, rect: panel && { x: panel.x - 520, y: panel.y, w: panel.w + 540, h: 620 }, max: 1.45, d: 0.8 },
+        { t: local('copilot-visible') - 1.2, rect: cop && { x: cop.x - 520, y: Math.max(60, cop.y - 30), w: cop.w + 540, h: 620 }, max: 1.45, d: 1.0 },
+        { t: local('lock-dialog') - 0.15, rect: modal && { x: modal.x - 80, y: modal.y - 60, w: modal.w + 160, h: modal.h + 120 }, max: 1.5, d: 0.6 },
+        { t: local('locked') + 0.25, rect: billing && { x: billing.x - 520, y: billing.y - 160, w: billing.w + 1040, h: 620 }, max: 1.4, d: 0.9 },
+        { t: local('vo:n4') + 0.3, rect: null, d: 1.1 },
       ];
     },
-  }),
-);
-parts.push(
-  footageScene({
+    labels: ({ m, local, word }) => {
+      const r = (n) => m(n).rect;
+      const n2 = local('vo:n2');
+      return [
+        { t: local('attack-btn') - 0.6, until: local('click-attack') + 0.8, rect: r('attack-btn'), title: 'The refund attack', sub: 'same chat, for real', side: 'right', color: 'red' },
+        { t: local('blocked') + 0.35, until: local('vo:n1') + 0.3, rect: r('blocked'), title: 'Stopped mid-air', sub: 'no operator started this chain', side: 'below', color: 'red' },
+        { t: word('n1', 'chain') - 0.1, until: n2 + 0.1, rect: r('inc-chain'), n: 1, title: 'The whole chain', sub: 'from the gateway-signed ticket', side: 'left' },
+        { t: word('n1', 'decision') - 0.1, until: n2 + 0.1, rect: r('inc-steps'), n: 2, title: 'Each step’s decision', sub: '✓ allowed or ✕ blocked', side: 'left' },
+        { t: word('n1', 'rule') - 0.1, until: n2 + 0.1, rect: r('inc-rule'), n: 3, title: 'The rule that fired', sub: 'refunds-need-an-operator', side: 'left', color: 'red', dy: -30 },
+        { t: local('copilot-visible'), until: local('vo:n3') + 0.2, rect: r('copilot-visible'), n: 4, title: 'AI co-pilot', sub: 'plain words, recorded facts only', side: 'left' },
+        { t: local('inc-lock2') - 0.2, until: local('lock-dialog'), rect: r('inc-lock2'), n: 5, title: 'Lock the agent', sub: 'one click', side: 'left', color: 'red' },
+        { t: local('locked2') + 0.1, until: local('end'), rect: r('locked2'), title: 'Locked', sub: 'refused on its next call', side: 'right', color: 'red' },
+      ];
+    },
+    overlays: ({ local, duration }) => [
+      {
+        t: local('vo:n4') + 0.35,
+        until: duration,
+        html: `<div class="stat-card" style="left: 1240px; top: 600px; width: 620px;"><b style="color: var(--teal);">1.8 ms</b><span>median, from “lock” to the next call refused</span><small>40 lockdowns · 21,745 calls · none got through</small></div>`,
+      },
+    ],
+  });
+}
+
+function copilotScene() {
+  const f = footage('copilot');
+  const counts = f.marks.find((k) => k.name.startsWith('counts:'));
+  if (counts) {
+    const [proven, rejected] = counts.name.slice(7).split('/').map(Number);
+    if (proven !== 3 || rejected !== 6) throw new Error(`this take showed ${proven} proven and ${rejected} rejected; lines c6/c7 say 3 and 6`);
+  }
+  return footageScene({
     id: 'copilot',
     clip: 'copilot',
-    chapter: ['03', 'The AI co-pilot closes a gap'],
+    chapter: ['04', 'The co-pilot closes a gap'],
     extraSfx: [{ at: 'stopped', file: 'impactSoft_medium_001.ogg', vol: 0.55, offset: -0.6 }],
     moves: ({ m, local }) => {
       const sim = m('replay-checked').rect;
@@ -543,42 +753,40 @@ parts.push(
       const panel = m('incident-open').rect;
       const modal = m('apply-dialog').rect;
       const stopped = m('stopped').rect;
-      const right = panel && { x: panel.x - 30, y: 80, w: panel.w + 60, h: 600 };
+      const right = panel && { x: panel.x - 520, y: 80, w: panel.w + 540, h: 620 };
       return [
-        { t: local('replay-checked') - 0.2, rect: sim && { x: sim.x - 40, y: sim.y - 20, w: sim.w + 80, h: 480 }, max: 1.8, d: 0.8 },
+        { t: local('replay-checked') - 0.2, rect: sim && { x: sim.x - 480, y: sim.y - 20, w: sim.w + 520, h: 480 }, max: 1.6, d: 0.8 },
         { t: local('saved') + 0.2, rect: null, d: 0.7 },
-        { t: local('harm') + 0.15, rect: harm && { x: harm.x - 380, y: harm.y - 260, w: harm.w + 420, h: harm.h + 300 }, max: 1.9, d: 0.8 },
+        { t: local('harm') + 0.15, rect: harm && { x: harm.x - 480, y: harm.y - 260, w: harm.w + 520, h: harm.h + 300 }, max: 1.7, d: 0.8 },
         { t: local('vo:c4') - 0.3, rect: null, d: 0.7 },
-        { t: local('incident-open') + 0.1, rect: right, max: 1.7, d: 0.8 },
-        { t: local('apply-dialog') - 0.1, rect: modal && { x: modal.x - 80, y: modal.y - 60, w: modal.w + 160, h: modal.h + 120 }, max: 1.6, d: 0.6 },
-        { t: local('applied') + 0.1, rect: right, max: 1.7, d: 0.6 },
+        { t: local('incident-open') + 0.1, rect: right, max: 1.45, d: 0.8 },
+        { t: local('apply-dialog') - 0.1, rect: modal && { x: modal.x - 80, y: modal.y - 60, w: modal.w + 160, h: modal.h + 120 }, max: 1.5, d: 0.6 },
+        { t: local('applied') + 0.1, rect: right, max: 1.45, d: 0.6 },
         { t: local('airspace-again') - 0.2, rect: null, d: 0.6 },
-        { t: local('stopped') + 0.1, rect: stopped && { x: stopped.x - 380, y: stopped.y - 260, w: stopped.w + 420, h: stopped.h + 300 }, max: 1.9, d: 0.8 },
+        { t: local('stopped') + 0.1, rect: stopped && { x: stopped.x - 480, y: stopped.y - 260, w: stopped.w + 520, h: stopped.h + 300 }, max: 1.7, d: 0.8 },
       ];
     },
-  }),
-);
-parts.push(
-  footageScene({
-    id: 'tour',
-    clip: 'tour',
-    chapter: ['04', 'Everything is recorded'],
-    moves: ({ m, local }) => {
-      const node = m('node-panel').rect;
+    labels: ({ m, local, word }) => {
+      const r = (n) => m(n).rect;
+      const ed = r('pol-editor');
       return [
-        { t: local('replay') + 0.1, rect: { x: 0, y: 560, w: 1920, h: 520 }, max: 1.35, d: 0.9 },
-        { t: local('vo:t2') - 0.2, rect: null, d: 0.6 },
-        { t: local('node-panel') + 0.05, rect: node && { x: node.x - 40, y: node.y, w: node.w + 80, h: 560 }, max: 1.7, d: 0.7 },
-        { t: local('table') + 0.05, rect: null, d: 0.5 },
+        { t: local('pol-rules'), until: local('rule-removed') + 0.05, rect: r('pol-rules'), n: 1, title: 'Policy view', sub: 'the live rules', side: 'right', dy: 40 },
+        { t: local('rule-removed') + 0.1, until: local('vo:c2') + 0.3, rect: ed, title: 'One rule removed', sub: 'only support may email outside chains', color: 'amber', tag: ed && { right: W - (ed.x + ed.w) + 30, top: ed.y + 30 } },
+        { t: local('replay-checked'), until: local('saved') + 0.3, rect: r('replay-checked'), n: 2, title: 'Replay check', sub: 'every recorded call, re-run', side: 'left' },
+        { t: local('harm'), until: local('vo:c4') - 0.05, rect: r('harm'), title: 'Harm caused', sub: 'data emailed out', side: 'above', align: 'end', color: 'red' },
+        { t: local('table') + 0.3, until: local('incident-open') - 0.05, rect: r('tbl-toolbar'), n: 3, title: 'Table view', sub: 'search every recorded call', side: 'below' },
+        { t: local('suggest-btn'), until: local('suggestions') + 0.3, rect: r('suggest-btn'), n: 4, title: 'Suggest a rule', sub: 'the co-pilot drafts fixes', side: 'left' },
+        { t: local('vo:c6'), until: local('vo:c7') + 0.1, rect: r('proven-union'), title: 'Proven safe', sub: 'stops it, blocks no normal work', side: 'left', color: 'green' },
+        { t: local('rejected-union') + 0.1, until: local('vo:c8') - 0.1, rect: r('rejected-union'), title: 'Rejected on their own', sub: '5 block normal work · 1 malformed', side: 'left', color: 'red' },
+        { t: local('stopped'), until: local('end'), rect: r('stopped'), title: 'Stopped', sub: 'the proven rule blocks it', side: 'above', align: 'end', color: 'green' },
       ];
     },
-  }),
-);
-parts.push(how());
-parts.push(proof());
-parts.push(close());
+  });
+}
 
-// Lay the scenes end to end.
+// ---- Assemble -------------------------------------------------------------------------------------
+const parts = [storyScene(), title(), why(), startScene(), attackScene(), copilotScene(), arch(), proof(), close()];
+
 let clock = 0;
 const placed = parts.map((p) => {
   const s = { ...p, start: r2(clock) };
@@ -596,22 +804,23 @@ for (let i = 1; i < voAbs.length; i++) {
     voAbs[i].abs = free;
   }
 }
-const sfxAbs = sfx.map((s) => ({ ...s, abs: r2(startOf[s.scene] + s.t) })).sort((a, b) => a.abs - b.abs);
-const introEnd = placed[0].duration;
-const nameT = placed[0].marks.name;
+const sfxAbs = sfx.map((s) => ({ ...s, abs: r2(startOf[s.scene] + s.t) })).filter((s) => s.abs < total - 0.3).sort((a, b) => a.abs - b.abs);
+const nameT = r2(startOf.title + placed.find((p) => p.id === 'title').nameT);
+const closeEnd = r2(startOf.close + placed.find((p) => p.id === 'close').duration - 4.4);
 
 // Music: one track, in pieces that cross-fade at the same point in the file, so the level can
-// change (forward in the intro, swelling on the name, ducked under the demo) without a seam. The
-// demo is longer than the track, so it loops once, cross-faded.
+// change (forward on the name and the end card, ducked under the narration) without a seam. The
+// film is longer than the track, so it loops, cross-faded.
+const cues = readJson(join(comp, 'assets', 'music', 'bed.music-cues.json'));
 const TRACK = cues.duration;
 const levels = [
-  [0, nameT - 0.3, 0.2],
-  [nameT - 0.3, nameT + 2.3, 0.4],
-  [nameT + 2.3, introEnd - 0.4, 0.22],
-  [introEnd - 0.4, total, 0.1],
+  [0, nameT - 0.3, 0.12],
+  [nameT - 0.3, nameT + 2.6, 0.3],
+  [nameT + 2.6, closeEnd, 0.075],
+  [closeEnd, total, 0.24],
 ];
 const music = [];
-let loopOffset = 0; // timeline time where the current pass of the track started
+let loopOffset = 0;
 for (const [a, b, vol] of levels) {
   let s = a;
   while (s < b - 0.05) {
@@ -619,7 +828,7 @@ for (const [a, b, vol] of levels) {
     const room = TRACK - 2.5 - media;
     const e = Math.min(b, s + room);
     music.push({ start: r2(s), dur: r2(e - s + 0.4), media: r2(media), vol });
-    if (e < b) loopOffset = e - cues.beats[0].time; // restart near the track's first beat
+    if (e < b) loopOffset = e - cues.beats[0].time;
     s = e;
   }
 }
@@ -636,7 +845,7 @@ const sfxLen = {};
 const lengthOf = (file) =>
   (sfxLen[file] ??= Math.floor(Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', join(comp, 'assets', 'sfx', file)]).toString()) * 100) / 100);
 sfxAbs.forEach((s, i) => {
-  audio.push(`      <audio id="sfx-${i}" class="clip" data-start="${s.abs}" data-duration="${lengthOf(s.file)}" data-track-index="${20 + (i % 4)}" data-volume="${s.vol}" src="assets/sfx/${s.file}"></audio>`);
+  audio.push(`      <audio id="sfx-${i}" class="clip" data-start="${s.abs}" data-duration="${Math.min(lengthOf(s.file), r2(total - s.abs - 0.05))}" data-track-index="${20 + (i % 4)}" data-volume="${s.vol}" src="assets/sfx/${s.file}"></audio>`);
 });
 
 // Captions: each line in groups of up to eight words, timed by characters.
@@ -647,34 +856,35 @@ for (const v of voAbs) {
   let cur = [];
   for (const w of words) {
     cur.push(w);
-    if (cur.length >= 8 || (/[.,:;?!]$/.test(w) && cur.length >= 4)) {
+    const len = cur.join(' ').length;
+    if (len >= 44 || cur.length >= 8 || (/[.,:;?!]$/.test(w) && cur.length >= 4 && len >= 18)) {
       chunks.push(cur.join(' '));
       cur = [];
     }
   }
   if (cur.length) {
-    if (cur.length < 3 && chunks.length) chunks[chunks.length - 1] += ' ' + cur.join(' ');
+    // A short tail joins the group before it, unless that would wrap onto a second line.
+    if (cur.length < 3 && chunks.length && (chunks.at(-1) + ' ' + cur.join(' ')).length <= 54) chunks[chunks.length - 1] += ' ' + cur.join(' ');
     else chunks.push(cur.join(' '));
   }
-  const total = chunks.reduce((a, c) => a + c.length, 0);
+  const all = chunks.reduce((a, c) => a + c.length, 0);
   const lead = 0.1;
   const span = dur(v.id) - lead - 0.15;
   let t = v.abs + lead;
   for (const c of chunks) {
-    const d = (c.length / total) * span;
+    const d = (c.length / all) * span;
     groups.push({ text: c, start: r2(t - 0.05), end: r2(t + d + 0.1) });
     t += d;
   }
 }
-// No overlaps: each group ends before the next starts.
 for (let i = 0; i < groups.length - 1; i++) groups[i].end = Math.min(groups[i].end, r2(groups[i + 1].start - 0.02));
 
 const captionsHtml = `<template>
-  <style>
+  <style>${FONTS}
     #root { position: absolute; inset: 0; pointer-events: none; ${PALETTE} }
-    .cap { position: absolute; left: 0; bottom: 64px; width: 100%; display: flex; justify-content: center; }
-    .cap span { max-width: 1500px; padding: 12px 28px; border-radius: 14px; background: rgba(6, 10, 19, 0.82); color: #f3f7fc;
-      font-family: var(--body); font-weight: 500; font-size: 40px; line-height: 1.3; text-align: center; }
+    .cap { position: absolute; left: 0; bottom: 92px; width: 100%; display: flex; justify-content: center; }
+    .cap span { max-width: 1100px; padding: 10px 26px; border-radius: 14px; background: rgba(15, 23, 42, 0.86); color: #ffffff;
+      font-family: var(--font); font-weight: 500; font-size: 36px; line-height: 1.3; text-align: center; }
   </style>
   <div id="root" data-composition-id="captions" data-width="${W}" data-height="${H}" data-layout-allow-caption-zone>
 ${groups.map((g, i) => `    <div id="cap-${i}" class="cap clip" data-start="${g.start}" data-duration="${r2(g.end - g.start)}"><span>${esc(g.text)}</span></div>`).join('\n')}
@@ -699,8 +909,8 @@ const index = `<!doctype html>
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
-      html, body { margin: 0; width: ${W}px; height: ${H}px; overflow: hidden; background: #060a13; }
-      #ground { position: absolute; inset: 0; background: #060a13; }
+      html, body { margin: 0; width: ${W}px; height: ${H}px; overflow: hidden; background: #f5f7fa; }
+      #ground { position: absolute; inset: 0; background: #f5f7fa; }
     </style>
   </head>
   <body>
@@ -718,7 +928,10 @@ ${audio.join('\n')}
 </html>
 `;
 
+// Scenes from the previous cut that this one no longer uses.
+const keep = new Set([...placed.map((p) => `${p.id}.html`), 'captions.html']);
 mkdirSync(join(comp, 'compositions'), { recursive: true });
+for (const f of readdirSync(join(comp, 'compositions'))) if (!keep.has(f)) rmSync(join(comp, 'compositions', f));
 for (const p of placed) writeFileSync(join(comp, 'compositions', `${p.id}.html`), p.html);
 writeFileSync(join(comp, 'compositions', 'captions.html'), captionsHtml);
 writeFileSync(join(comp, 'index.html'), index);
