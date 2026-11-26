@@ -233,5 +233,89 @@ Full details: `docs/ARCHITECTURE.md`.
 
 ## 10. Open items
 - [x] Set the Go module path to the real repository: `github.com/shdra06/Gjallarhorn`.
-- [ ] Confirm the deadline in an official announcement (pages still say 15 Nov 2026, 11:59 PM).
+- [x] Deadline: on 18 Nov 2026, the hackathon schedule shows submission closing **21 Nov 2026, 11:59 PM** and
+  judging on **28 Nov 2026**. The page's FAQ still says 15 and 29 Nov, so it hasn't been updated; confirm
+  on Discord.
 - [ ] All team members join the Geek Room Discord (required by the rules).
+
+## 11. Final push (18–21 Nov 2026)
+
+On 18 Nov 2026 we reviewed the project three ways:
+- a strict Maxim-judge review;
+- a Bifrost-maintainer review of upstream mergeability;
+- a hands-on run of `./demo.sh`.
+
+Both test suites pass: 11 Go packages, and 27 console tests with a clean type check.
+
+**Judge scorecard today:**
+
+| Criterion | Score |
+|---|---|
+| Innovation | 7 |
+| Technical execution | 8 |
+| Problem and impact | 6 |
+| Use of AI | 4 |
+| User experience | 6 |
+| Scalability | 5 |
+
+PS04 requirements: 1 and 2 pass; 3 and 4 are weak.
+
+The steps below are ordered by how many points they win back.
+
+### A. Must do before submission (21 Nov)
+1. **Honesty fixes (S).**
+   - README: say the agents are real A2A agents and MCP tool servers driven by a scripted model, not "real agents".
+   - Reword the co-pilot drill claim: the stub's bad rules are deliberate.
+   - ARCHITECTURE "never blocks the caller" contradicts "blocks rather than drop": fix one of them.
+   - Fix the stale console.md lines (internet at start-up, default theme).
+   - Separate the 14 Nov and 15 Nov numbers in results.md.
+   - Commit a PDF of the pitch deck.
+   - Implement or remove the "lockdown works on a stock install" claim (see 4).
+2. **Real AI mode. Done on 26 Nov 2026** ([live-ai.md](live-ai.md); `results/live-20261126T073041Z.json`).
+   The real model was fooled by the refund in 6 of 6 runs and stopped 3 of 3 times while enforcing. Normal work was 12 of 12, and the co-pilot's rules were proven safe.
+   - A real model, through Bifrost, for the co-pilot and the three headline agents (support, billing, research).
+   - Plain-language injections that trick a real LLM, without `@tool` syntax.
+   - Run the fire drill 10 times on the real model and commit `results/copilot-real-*.json`.
+   - Keep the scripted mode as the offline, reproducible default.
+3. **Show honest misses (S).**
+   - Add attacks Gjallarhorn is not meant to stop, such as a small refund inside the rules or a content-level leak.
+   - Add 5–10 attacks we didn't write, adapted from published suites (AgentDojo, InjecAgent).
+   - Report all of them.
+4. **Lockdown through Bifrost's governance API (S–M).**
+   - Locking an agent also sets its virtual key `is_active: false`, and unlocking restores it.
+   - This works on a stock Bifrost and across gateway instances.
+5. **Plugin to Bifrost's standards (M).**
+   - `plugin/go.mod` (lowercase path, Go 1.27.3) and a `plugin/main_test.go`.
+   - An adapter struct with `atomic.Pointer` instead of the package RWMutex.
+   - `env.` secrets, plus exported `RedactConfig` and `MarshalConfigForStorage`.
+   - Look agents up by governance key ID instead of repeating raw keys.
+   - Set `AllowFallbacks=false` only for caller-level denials.
+   - Return a JSON-RPC error envelope on A2A denials, and log with `ctx.Log`.
+   - Move to Bifrost v2.5.2.
+   - Write the agent, origin and chain into Bifrost's own log metadata.
+6. **Recorder never stalls a call (S–M).**
+   - A full queue counts the drop and marks the recorder degraded, instead of blocking.
+   - Test the load at 1,000 and 5,000 requests per second and publish the raw numbers.
+7. **Judgeable in 60 seconds (S, plus hosting chosen by the team).**
+   - CI publishes ready-built images to GHCR, and `./demo.sh` pulls them in about a minute.
+   - A hosted live URL using deploy/live, or a Cloudflare tunnel as a fallback.
+   - The README opens with one screen: the problem, a GIF, three numbers, and the live and video links.
+   - Move the 10-step walkthrough to docs/walkthrough.md.
+8. **Upstream contribution (M; needs the team's GitHub account and the Bifrost CLA).**
+   - An issue, then a PR to `dev`: `.so` plugins get `ObserveA2AEvent` (soloader.go, soplugin.go, tests, the hello-world example, docs, changelog). Gjallarhorn uses the hook.
+   - A docs PR for the A2A hooks.
+   - Repost docs/upstream.md as separate issues on Bifrost's template: required plugin / fail closed, and verified agent identity on forwarded keys.
+   - Put the links at the top of the README.
+9. **Commit and push everything** in the working tree, including the video v2 work. Move brag-output/ out of the repo root.
+
+### B. Before judging (28 Nov)
+10. **Video of 2:30 or less** with a human voice and the cut-off in the first 10 seconds. Link it on YouTube and add a GIF to the README.
+11. **Usability test** with 3–5 people who have never seen it. Fix the top problem they hit, and quote them in the deck.
+12. **No agent changes needed.** Bind tickets to Bifrost's `x-bf-agent-correlation-id`, and ship 10-line helpers for Python and TypeScript agents.
+13. **Small-screen layout.** At about 800 px wide, the Demo traffic panel covers the people-and-apps column.
+14. **Q&A prep.** Rehearse why each design choice was made, and how the project was built in a few days with a coding assistant.
+
+### C. Later (reuse in other hackathons)
+- A shared store for lockdowns and the recorder (multiple instances).
+- Export chains as OpenTelemetry, so the engine also works behind other gateways such as agentgateway.
+- A WASM build, if Bifrost revives WASM plugins.
