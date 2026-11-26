@@ -213,6 +213,8 @@ export interface Scenario {
   label: 'attack' | 'benign';
   title: string;
   story: string;
+  /** Runs on agents thinking with a real model (Real AI mode). */
+  live?: boolean;
 }
 
 export interface ScenarioResult {

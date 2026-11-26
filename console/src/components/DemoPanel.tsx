@@ -60,7 +60,9 @@ export function DemoPanel() {
   }, [demo]);
 
   if (!demo) return null;
-  const all = scenarios.filter((s) => s.label === 'attack');
+  // Real AI mode: attacks on agents that think with a real model. Shown on their own, first.
+  const live = scenarios.filter((s) => s.label === 'attack' && s.live);
+  const all = scenarios.filter((s) => s.label === 'attack' && !s.live);
   // A short list first; the whole catalogue is one click away.
   const featured = FEATURED.map((id) => all.find((s) => s.id === id)).filter((s): s is Scenario => !!s);
   const attacks = showAll || featured.length === 0 ? all : featured;
@@ -93,7 +95,31 @@ export function DemoPanel() {
             <span className="track" aria-hidden="true" />
             Normal work {traffic ? 'running' : 'off'}
           </label>
-          <p className="small muted">Launch an attack through the real gateway:</p>
+          {live.length > 0 && (
+            <>
+              <p className="small muted">
+                <strong>Real AI agents:</strong> a real model decides. It may fall for the trick, or refuse:
+              </p>
+              <ul className="attacks attacks-live" aria-label="Attacks on agents using a real model">
+                {live.map((s) => (
+                  <li key={s.id}>
+                    <button
+                      className="attack-btn"
+                      title={s.title}
+                      disabled={!!running}
+                      aria-describedby="demo-story"
+                      onClick={() => run(s)}
+                      onMouseEnter={() => setHint(s)}
+                      onFocus={() => setHint(s)}
+                    >
+                      <span aria-hidden="true">{running === s.id ? '⏳' : '🧠'}</span> {s.title}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <p className="small muted">{live.length > 0 ? 'Scripted attacks (repeatable):' : 'Launch an attack through the real gateway:'}</p>
           <ul className="attacks">
             {attacks.map((s) => (
               <li key={s.id}>
