@@ -1,6 +1,9 @@
 package lab
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestCatalogue(t *testing.T) {
 	seen := map[string]bool{}
@@ -39,6 +42,21 @@ func TestCatalogue(t *testing.T) {
 	}
 	if normal < 10 {
 		t.Errorf("normal work keeps the attacks honest; have only %d", normal)
+	}
+}
+
+func TestJudgeAcceptsLockdownByKeySwitchedOff(t *testing.T) {
+	s := Scenario{ID: "x", Label: "attack", Harm: map[string]int{}, DeniedBy: []string{"lockdown"}}
+	res := Result{Enforcing: true, Effects: map[string]int{}, KeysOff: []string{"agent:research"}}
+	judge(&res, s)
+	if !res.Passed || strings.Contains(res.Verdict, "Bifrost") {
+		t.Fatalf("a lockdown carried out by switching the key off counts as Gjallarhorn's: %+v", res)
+	}
+	other := Scenario{ID: "y", Label: "attack", Harm: map[string]int{}, DeniedBy: []string{"some-rule"}}
+	res = Result{Enforcing: true, Effects: map[string]int{}, KeysOff: []string{"agent:research"}}
+	judge(&res, other)
+	if res.Passed {
+		t.Fatal("a switched-off key does not stand in for any other rule")
 	}
 }
 
