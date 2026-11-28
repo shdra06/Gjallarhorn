@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/shdra06/Gjallarhorn/engine/govsync"
 	"github.com/shdra06/Gjallarhorn/engine/identity"
 	"github.com/shdra06/Gjallarhorn/engine/lockdown"
 	"github.com/shdra06/Gjallarhorn/engine/policy"
@@ -78,6 +79,7 @@ type Engine struct {
 	keys      *ticket.Keyring
 	locks     *lockdown.Registry
 	rec       *recorder.Recorder
+	gov       *govsync.Syncer // nil unless governance_sync is on
 	pol       atomic.Pointer[policy.Policy]
 	grantsMu  sync.RWMutex
 	grants    []policy.Grant
@@ -135,6 +137,19 @@ func New(cfg Config, opts ...Option) (*Engine, error) {
 		e.rec = recorder.NewMemory(recOpts...)
 	}
 
+	if g := cfg.GovernanceSync; g != nil && g.Enabled {
+		if e.gov, err = govsync.New(*g, cfg.Principals, e.recordGovernance); err != nil {
+			e.rec.Close()
+			return nil, err
+		}
+		// Lockdowns that survived a restart are mirrored again once Bifrost answers.
+		var locked []string
+		for _, l := range e.locks.List() {
+			locked = append(locked, l.Principal)
+		}
+		e.gov.LockWhenReady(locked, 2*time.Minute)
+	}
+
 	p := cfg.Policy
 	if p == nil {
 		p = policy.Default()
@@ -146,7 +161,12 @@ func New(cfg Config, opts ...Option) (*Engine, error) {
 // Close flushes the flight recorder.
 func (e *Engine) Close() error {
 	var err error
-	e.closeOnce.Do(func() { err = e.rec.Close() })
+	e.closeOnce.Do(func() {
+		if e.gov != nil {
+			e.gov.Close()
+		}
+		err = e.rec.Close()
+	})
 	return err
 }
 
@@ -344,6 +364,20 @@ func (e *Engine) Lock(principal, reason, by string, auto bool, ruleID string, un
 		note["until"] = until.UTC().Format(time.RFC3339)
 	}
 	_, _ = e.rec.Append(recorder.Event{Type: recorder.TypeLockdown, Note: note})
+	if e.gov != nil && e.gov.Covers(principal) {
+		// The engine lockdown is already in force; the mirror in Bifrost follows in the
+		// background and never delays it.
+		e.gov.Lock(principal)
+		entry.Governance = e.gov.Status(principal)
+		if !until.IsZero() {
+			// A timed lockdown ends by itself, without an Unlock call: switch the key back on then.
+			time.AfterFunc(until.Sub(e.now())+10*time.Millisecond, func() {
+				if !e.locks.IsLocked(principal, e.now()) {
+					e.gov.Unlock(principal, 0)
+				}
+			})
+		}
+	}
 	return entry, nil
 }
 
@@ -354,11 +388,37 @@ func (e *Engine) Unlock(principal, by string) (bool, error) {
 		return ok, err
 	}
 	_, _ = e.rec.Append(recorder.Event{Type: recorder.TypeUnlock, Note: map[string]string{"principal": principal, "by": by}})
+	if e.gov != nil {
+		// Wait (briefly) for the key to be back on, so the agent can work as soon as the
+		// operator's unlock returns.
+		e.gov.Unlock(principal, e.gov.Timeout()+time.Second)
+	}
 	return true, nil
 }
 
-// Lockdowns lists active lockdowns.
-func (e *Engine) Lockdowns() []lockdown.Entry { return e.locks.List() }
+// Lockdowns lists active lockdowns, with the state of their mirror in Bifrost when the
+// governance sync is on.
+func (e *Engine) Lockdowns() []lockdown.Entry {
+	list := e.locks.List()
+	if e.gov != nil {
+		for i := range list {
+			list[i].Governance = e.gov.Status(list[i].Principal)
+		}
+	}
+	return list
+}
+
+// recordGovernance stores the outcome of a governance sync in the flight recorder.
+func (e *Engine) recordGovernance(r govsync.Result) {
+	note := map[string]string{"principal": r.Principal, "action": r.Action, "status": "ok", "detail": r.Summary()}
+	if len(r.Changed) > 0 {
+		note["keys"] = strings.Join(r.Changed, ",")
+	}
+	if r.Err != nil {
+		note["status"] = "error"
+	}
+	_, _ = e.rec.Append(recorder.Event{Type: recorder.TypeGovernance, Note: note})
+}
 
 // IsLocked reports whether a principal is locked right now.
 func (e *Engine) IsLocked(principal string) bool { return e.locks.IsLocked(principal, e.now()) }

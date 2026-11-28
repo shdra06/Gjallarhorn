@@ -26,6 +26,10 @@ type Entry struct {
 	RuleID string `json:"rule_id,omitempty"`
 	// Until is optional; a zero value means "until someone lifts it".
 	Until time.Time `json:"until,omitempty"`
+	// Governance is the state of the mirror in Bifrost's governance (the agent's own virtual
+	// key switched off), when that sync is on. It is filled in when lockdowns are listed and
+	// is not stored.
+	Governance string `json:"governance,omitempty"`
 }
 
 // Active reports whether the lockdown applies at now. A lockdown applies from Since (so a

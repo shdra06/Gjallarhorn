@@ -40,6 +40,9 @@ const (
 	TypePolicy   = "policy"   // the policy was replaced
 	TypeGrant    = "grant"    // a temporary grant was created or revoked
 	TypeTicket   = "ticket"   // a chain ticket was minted for a delegation
+	// TypeGovernance records a lockdown being mirrored into Bifrost's governance (a virtual
+	// key switched off or back on).
+	TypeGovernance = "governance"
 )
 
 // GenesisHash is the "previous hash" of the first event in a log.

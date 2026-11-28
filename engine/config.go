@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shdra06/Gjallarhorn/engine/govsync"
 	"github.com/shdra06/Gjallarhorn/engine/identity"
 	"github.com/shdra06/Gjallarhorn/engine/policy"
 	"github.com/shdra06/Gjallarhorn/engine/ticket"
@@ -20,6 +21,9 @@ type Config struct {
 	Policy       *policy.Policy             `json:"policy,omitempty"`
 	Recorder     RecorderConfig             `json:"recorder"`
 	LockdownFile string                     `json:"lockdown_file,omitempty"`
+	// GovernanceSync also switches a locked agent's own virtual key off in Bifrost's
+	// governance, and back on when it is unlocked. Off unless configured.
+	GovernanceSync *govsync.Config `json:"governance_sync,omitempty"`
 }
 
 // TicketConfig configures chain tickets.
