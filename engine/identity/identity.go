@@ -99,6 +99,10 @@ func ShortFingerprint(raw string) string {
 	return Fingerprint(raw)[:7+12]
 }
 
+// KeyFingerprint turns a configured virtual key (a raw value or a "sha256:<hex>"
+// fingerprint) into its canonical fingerprint.
+func KeyFingerprint(k string) (string, error) { return normaliseKey(k) }
+
 func normaliseKey(k string) (string, error) {
 	k = strings.TrimSpace(k)
 	if k == "" {
