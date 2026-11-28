@@ -118,6 +118,48 @@ the very next call. Locking an agent blocks four things:
 Lockdowns persist to a JSON file and can have an end time. Replay can apply a lockdown "as of" a past
 moment.
 
+### Governance sync (optional)
+
+With `governance_sync` in the plugin config, a lockdown is also written into Bifrost's own
+governance: the locked agent's own virtual key is switched off (`is_active: false`), and switched
+back on when the lockdown is lifted or ends. You can then see the lockdown on Bifrost's Virtual Keys
+page, and the key stays off even where Gjallarhorn is not running (for example, another Bifrost
+instance reading the same governance store, once it picks up the change).
+
+```json
+"governance_sync": {
+  "enabled": true,
+  "base_url": "http://127.0.0.1:8080",
+  "username": "env:BIFROST_ADMIN_USERNAME",
+  "password": "env:BIFROST_ADMIN_PASSWORD",
+  "timeout": "3s"
+}
+```
+
+- **Which keys.** Only keys listed on the agent itself in `principals`, and on no other principal.
+  A human's key, a service's key, a shared key, or a key an agent was handed by someone else is
+  never touched, so the people the agent worked for keep working. Locking a human or a service
+  stays inside Gjallarhorn.
+- **How it talks to Bifrost.** `GET /api/governance/virtual-keys` to find the key's ID by its value,
+  then `PUT /api/governance/virtual-keys/{id}` with `{"is_active": false}` (or `true`). When
+  Bifrost's dashboard login is on, it sends the admin username and password as HTTP basic auth,
+  which Bifrost accepts on its `/api` routes. Both can be `env:` references. The demo turns the sync on.
+- **Never in the way.** Gjallarhorn locks in memory first; the key is switched off afterwards, on a
+  background worker, in order, with a short timeout. If Bifrost can't be reached the lockdown still
+  holds, and the error is recorded. An unlock waits up to the timeout (plus a second) for the key to
+  be back on, so the agent can work as soon as the unlock returns.
+- **Only what it changed.** An unlock switches back on only keys the sync switched off. A key that
+  was already off (an admin turned it off) stays off. In monitor-only mode nothing is switched off;
+  changing the mode switches the keys of locked agents off or on to match.
+- **Recorded.** Every sync is a `governance` event in the flight recorder (principal, action, keys,
+  `ok` or `error`), and `GET /v1/lockdowns` shows the latest state in each entry's `governance` field,
+  for example `"key off in Bifrost: vk-research"`.
+- **One side effect.** Once the key is off, Bifrost itself refuses the agent's calls made with that
+  key before Gjallarhorn sees them, so those attempts appear in Bifrost's logs, not as Gjallarhorn
+  decisions. Calls made with a forwarded key, and calls to the locked agent, are still decided and
+  recorded by Gjallarhorn. The attack lab reads the `governance` events, so it counts such a
+  refusal as the lockdown's work.
+
 ## Flight recorder
 
 The recorder writes JSON Lines, one event per decision, outcome or operator action. Each event stores:

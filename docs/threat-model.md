@@ -115,6 +115,12 @@ Lockdowns, grants, the ticket cache and the mode live in one process; the lockdo
 to that instance. Several Bifrost instances behind a load balancer would each need the lockdown
 applied. Shared state across instances is not built yet.
 
+**Partly covered:** with `governance_sync` on, locking an agent also switches its own virtual key
+off in Bifrost's governance ([ARCHITECTURE.md](ARCHITECTURE.md#governance-sync-optional)).
+Other instances that read the same governance store refuse that key too once they pick up the
+change (not tested here: the demo runs one instance). Chain rules, and a
+locked agent using a key it was handed, are still only enforced where Gjallarhorn runs.
+
 ### 6. The log can be rebuilt by someone who can write it
 
 The hash chain detects an edited, missing or reordered event. But anyone who can write the log
