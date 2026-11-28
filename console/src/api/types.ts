@@ -40,7 +40,7 @@ export interface Outcome {
   tokens?: number;
 }
 
-export type EventType = 'decision' | 'outcome' | 'lockdown' | 'unlock' | 'policy' | 'grant' | 'ticket';
+export type EventType = 'decision' | 'outcome' | 'lockdown' | 'unlock' | 'policy' | 'grant' | 'ticket' | 'governance';
 
 export interface RecEvent {
   seq: number;
