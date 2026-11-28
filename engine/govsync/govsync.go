@@ -89,6 +89,7 @@ func (r Result) Summary() string {
 type job struct {
 	principal string
 	active    bool
+	adopt     bool // treat keys found off as switched off by this syncer (after a restart)
 	done      chan Result
 }
 
@@ -110,7 +111,6 @@ type Syncer struct {
 	mu        sync.Mutex
 	status    map[string]string
 	turnedOff map[string]map[string]bool // principal -> key IDs this syncer switched off
-	wasOff    map[string]map[string]bool // principal -> key IDs that were off before the lock
 }
 
 // resolve reads an "env:VAR" reference.
@@ -151,7 +151,7 @@ func New(cfg Config, principals []identity.PrincipalConfig, report func(Result))
 	s := &Syncer{base: base, user: user, pass: pass, timeout: timeout, retry: 2 * time.Second,
 		client: &http.Client{Timeout: timeout}, own: own, report: report,
 		jobs: make(chan job, 256), quit: make(chan struct{}),
-		status: map[string]string{}, turnedOff: map[string]map[string]bool{}, wasOff: map[string]map[string]bool{}}
+		status: map[string]string{}, turnedOff: map[string]map[string]bool{}}
 	s.wg.Add(1)
 	go s.run()
 	return s, nil
@@ -213,12 +213,13 @@ func (s *Syncer) setStatus(principal, v string) {
 func (s *Syncer) Timeout() time.Duration { return s.timeout }
 
 // Lock queues switching off the agent's own keys. It never blocks.
-func (s *Syncer) Lock(principal string) { s.enqueue(principal, false, 0) }
+func (s *Syncer) Lock(principal string) { s.enqueue(job{principal: principal}, 0) }
 
 // LockWhenReady mirrors lockdowns that already exist (for example, loaded from the lockdown
 // file after a restart). The plugin starts before Bifrost serves its API, so it waits in the
-// background until the API answers, for at most within, then queues the syncs.
-func (s *Syncer) LockWhenReady(principals []string, within time.Duration) {
+// background until the API answers, for at most within, then queues the syncs for the
+// principals still wanted (still locked and enforced) at that point.
+func (s *Syncer) LockWhenReady(principals []string, within time.Duration, wanted func(string) bool) {
 	var todo []string
 	for _, p := range principals {
 		if s.Covers(p) {
@@ -246,16 +247,22 @@ func (s *Syncer) LockWhenReady(principals []string, within time.Duration) {
 			}
 		}
 		for _, p := range todo {
-			s.Lock(p)
+			if wanted == nil || wanted(p) {
+				s.enqueue(job{principal: p, adopt: true}, 0)
+			}
 		}
 	}()
 }
 
 // Unlock queues switching the agent's keys back on and waits up to wait for it to finish,
 // so an agent unlocked through the control API can work again as soon as the call returns.
-func (s *Syncer) Unlock(principal string, wait time.Duration) { s.enqueue(principal, true, wait) }
+// Only keys this syncer switched off are switched back on.
+func (s *Syncer) Unlock(principal string, wait time.Duration) {
+	s.enqueue(job{principal: principal, active: true}, wait)
+}
 
-func (s *Syncer) enqueue(principal string, active bool, wait time.Duration) {
+func (s *Syncer) enqueue(j job, wait time.Duration) {
+	principal, active := j.principal, j.active
 	keys, ok := s.own[principal]
 	if !ok {
 		return // not an agent: the lockdown stays inside Gjallarhorn
@@ -270,7 +277,6 @@ func (s *Syncer) enqueue(principal string, active bool, wait time.Duration) {
 		s.report(r)
 		return
 	}
-	j := job{principal: principal, active: active}
 	if wait > 0 {
 		j.done = make(chan Result, 1)
 	}
@@ -314,7 +320,9 @@ func (s *Syncer) run() {
 		case j := <-s.jobs:
 			r := s.apply(j)
 			s.setStatus(j.principal, r.Summary())
-			s.report(r)
+			if !j.active || r.Err != nil || len(r.Changed)+len(r.Unchanged) > 0 {
+				s.report(r) // an unlock with nothing to restore is not worth a record
+			}
 			if j.done != nil {
 				j.done <- r
 			}
@@ -336,6 +344,14 @@ func (s *Syncer) apply(j job) Result {
 	if j.active {
 		r.Action = ActionEnable
 	}
+	s.mu.Lock()
+	nothingToRestore := j.active && len(s.turnedOff[j.principal]) == 0
+	s.mu.Unlock()
+	if nothingToRestore {
+		// Only keys this syncer switched off are switched back on, so a key an admin turned
+		// off in Bifrost stays off. No need to ask Bifrost anything.
+		return r
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
 	keys, err := s.list(ctx)
@@ -349,18 +365,20 @@ func (s *Syncer) apply(j job) Result {
 		if k.ID == "" || !own[identity.Fingerprint(k.Value)] {
 			continue
 		}
-		s.mu.Lock()
-		ours := s.turnedOff[j.principal][k.ID]
-		keepOff := s.wasOff[j.principal][k.ID]
-		s.mu.Unlock()
 		switch {
 		case !j.active && !k.active():
-			if !ours {
-				s.mark(s.wasOff, j.principal, k.ID, true) // someone else switched it off; leave it off later
+			if j.adopt {
+				// Mirroring a lockdown that survived a restart: the key is most likely off
+				// because of it, so it comes back on with the unlock.
+				s.mark(j.principal, k.ID, true)
 			}
 			r.Unchanged = append(r.Unchanged, k.ID)
 			continue
-		case j.active && (k.active() || keepOff):
+		case j.active && !s.ours(j.principal, k.ID):
+			r.Unchanged = append(r.Unchanged, k.ID)
+			continue
+		case j.active && k.active():
+			s.mark(j.principal, k.ID, false)
 			r.Unchanged = append(r.Unchanged, k.ID)
 			continue
 		}
@@ -368,13 +386,12 @@ func (s *Syncer) apply(j job) Result {
 			errs = append(errs, err)
 			continue
 		}
-		s.mark(s.turnedOff, j.principal, k.ID, !j.active)
+		s.mark(j.principal, k.ID, !j.active)
 		r.Changed = append(r.Changed, k.ID)
 	}
 	if j.active && len(errs) == 0 {
 		s.mu.Lock()
 		delete(s.turnedOff, j.principal)
-		delete(s.wasOff, j.principal)
 		s.mu.Unlock()
 	}
 	sort.Strings(r.Changed)
@@ -383,17 +400,24 @@ func (s *Syncer) apply(j job) Result {
 	return r
 }
 
-func (s *Syncer) mark(m map[string]map[string]bool, principal, id string, on bool) {
+func (s *Syncer) ours(principal, id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !on {
-		delete(m[principal], id)
+	return s.turnedOff[principal][id]
+}
+
+// mark records whether this syncer has switched the key off.
+func (s *Syncer) mark(principal, id string, off bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !off {
+		delete(s.turnedOff[principal], id)
 		return
 	}
-	if m[principal] == nil {
-		m[principal] = map[string]bool{}
+	if s.turnedOff[principal] == nil {
+		s.turnedOff[principal] = map[string]bool{}
 	}
-	m[principal][id] = true
+	s.turnedOff[principal][id] = true
 }
 
 func (s *Syncer) do(ctx context.Context, method, path string, body any) ([]byte, error) {

@@ -147,7 +147,7 @@ func New(cfg Config, opts ...Option) (*Engine, error) {
 		for _, l := range e.locks.List() {
 			locked = append(locked, l.Principal)
 		}
-		e.gov.LockWhenReady(locked, 2*time.Minute)
+		e.gov.LockWhenReady(locked, 2*time.Minute, func(p string) bool { return e.Enforcing() && e.IsLocked(p) })
 	}
 
 	p := cfg.Policy
@@ -364,9 +364,10 @@ func (e *Engine) Lock(principal, reason, by string, auto bool, ruleID string, un
 		note["until"] = until.UTC().Format(time.RFC3339)
 	}
 	_, _ = e.rec.Append(recorder.Event{Type: recorder.TypeLockdown, Note: note})
-	if e.gov != nil && e.gov.Covers(principal) {
+	if e.gov != nil && e.gov.Covers(principal) && e.Enforcing() {
 		// The engine lockdown is already in force; the mirror in Bifrost follows in the
-		// background and never delays it.
+		// background and never delays it. In monitor-only mode nothing is blocked, so
+		// nothing is mirrored either.
 		e.gov.Lock(principal)
 		entry.Governance = e.gov.Status(principal)
 		if !until.IsZero() {
@@ -435,6 +436,17 @@ func (e *Engine) SetEnforcing(on bool, by string) {
 		mode = "monitor"
 	}
 	_, _ = e.rec.Append(recorder.Event{Type: recorder.TypePolicy, Note: map[string]string{"mode": mode, "by": by}})
+	if e.gov != nil {
+		// Monitor-only never blocks anything, so the keys of locked agents go back on in
+		// Bifrost; they go off again when enforcement is switched back on.
+		for _, l := range e.locks.List() {
+			if on {
+				e.gov.Lock(l.Principal)
+			} else {
+				e.gov.Unlock(l.Principal, e.gov.Timeout()+time.Second)
+			}
+		}
+	}
 }
 
 // Enforcing reports whether decisions are enforced.

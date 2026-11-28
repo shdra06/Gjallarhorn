@@ -275,8 +275,55 @@ func TestKeyAlreadyOffBeforeTheLockStaysOff(t *testing.T) {
 	if f.active("vk-research") {
 		t.Fatal("a key that was off before the lockdown must stay off")
 	}
-	if r := rs.next(t); r.Summary() != "no key to switch back on" {
-		t.Fatalf("unlock result: %s", r.Summary())
+	if got := s.Status("agent:research"); got != "no key to switch back on" {
+		t.Fatalf("unlock status: %s", got)
+	}
+	select {
+	case r := <-rs.ch:
+		t.Fatalf("an unlock with nothing to restore is not reported: %+v", r)
+	default:
+	}
+}
+
+func TestUnlockLeavesKeysItNeverTouched(t *testing.T) {
+	f := newFake(t)
+	rs := newResults()
+	s := newSyncer(t, f, rs)
+	f.setActive("vk-research", false)
+	s.Unlock("agent:research", 3*time.Second) // e.g. a lockdown made in monitor-only mode
+	if f.active("vk-research") || f.putCount() != 0 {
+		t.Fatal("a key this syncer did not switch off must be left alone")
+	}
+}
+
+func TestAdoptedLockdownComesBackOnAfterRestart(t *testing.T) {
+	f := newFake(t)
+	rs := newResults()
+	s := newSyncer(t, f, rs)
+	f.setActive("vk-research", false) // switched off before the restart
+	s.LockWhenReady([]string{"agent:research", "agent:billing"}, time.Second, func(p string) bool { return p == "agent:research" })
+	if r := rs.next(t); r.Principal != "agent:research" || len(r.Unchanged) != 1 {
+		t.Fatalf("result: %+v", r)
+	}
+	s.Unlock("agent:research", 3*time.Second)
+	if !f.active("vk-research") {
+		t.Fatal("the key of a lockdown mirrored after a restart must come back on with the unlock")
+	}
+	if !f.active("vk-billing") {
+		t.Fatal("a principal no longer wanted must not be locked")
+	}
+}
+
+func TestEnableFindsKeyAlreadyOn(t *testing.T) {
+	f := newFake(t)
+	rs := newResults()
+	s := newSyncer(t, f, rs)
+	s.Lock("agent:research")
+	rs.next(t)
+	f.setActive("vk-research", true) // an admin switched it back on by hand
+	s.Unlock("agent:research", 3*time.Second)
+	if r := rs.next(t); len(r.Unchanged) != 1 || r.Err != nil || f.putCount() != 1 {
+		t.Fatalf("result: %+v, puts %d", r, f.putCount())
 	}
 }
 
@@ -443,8 +490,8 @@ func TestLockWhenReadyWaitsForBifrost(t *testing.T) {
 	rs := newResults()
 	s := newSyncer(t, f, rs)
 	s.retry = 20 * time.Millisecond
-	s.LockWhenReady([]string{"human:priya", "agent:research"}, 5*time.Second)
-	s.LockWhenReady([]string{"human:priya"}, time.Second) // nothing to do
+	s.LockWhenReady([]string{"human:priya", "agent:research"}, 5*time.Second, nil)
+	s.LockWhenReady([]string{"human:priya"}, time.Second, nil) // nothing to do
 	time.Sleep(60 * time.Millisecond)
 	if f.putCount() != 0 {
 		t.Fatal("nothing may happen while Bifrost is down")
@@ -470,7 +517,7 @@ func TestLockWhenReadyStopsOnClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.retry = time.Hour
-	s.LockWhenReady([]string{"agent:research"}, time.Hour)
+	s.LockWhenReady([]string{"agent:research"}, time.Hour, nil)
 	time.Sleep(30 * time.Millisecond)
 	done := make(chan struct{})
 	go func() { s.Close(); close(done) }()

@@ -213,6 +213,25 @@ func TestPersistedLockdownIsMirroredAfterRestart(t *testing.T) {
 	waitFor(t, "research's key to be off", func() bool { return !b.isActive("id-research") })
 }
 
+func TestMonitorOnlyModeNeverSwitchesKeysOff(t *testing.T) {
+	b := newBifrostKeys(t)
+	e := syncedEngine(t, b, nil)
+	e.SetEnforcing(false, "test")
+	if _, err := e.Lock("agent:research", "test", "human:priya", false, "", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if !b.isActive("id-research") {
+		t.Fatal("monitor-only mode blocks nothing, in Bifrost either")
+	}
+	e.SetEnforcing(true, "test")
+	waitFor(t, "research's key to be off", func() bool { return !b.isActive("id-research") })
+	e.SetEnforcing(false, "test")
+	if !b.isActive("id-research") {
+		t.Fatal("back to monitor-only: the key must be on again")
+	}
+}
+
 func TestBadGovernanceSyncConfigIsRejected(t *testing.T) {
 	cfg := testConfig()
 	cfg.GovernanceSync = &govsync.Config{Enabled: true, BaseURL: "not a url"}
