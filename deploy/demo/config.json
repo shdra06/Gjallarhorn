@@ -142,6 +142,13 @@
         "tickets": { "active_key": "demo-1", "keys": { "demo-1": "env:GJ_TICKET_KEY" }, "ttl": "10m" },
         "recorder": { "path": "/app/data/gjallarhorn-flight.jsonl" },
         "lockdown_file": "/app/data/gjallarhorn-lockdowns.json",
+        "governance_sync": {
+          "enabled": true,
+          "base_url": "http://127.0.0.1:8080",
+          "username": "env:BIFROST_ADMIN_USERNAME",
+          "password": "env:BIFROST_ADMIN_PASSWORD",
+          "timeout": "3s"
+        },
         "control": {
           "listen": "0.0.0.0:8787",
           "admin_token": "env:GJ_ADMIN_TOKEN",
